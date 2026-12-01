@@ -456,6 +456,26 @@ Shapes a sync start / transition response only, and never runs for a sub-flow in
 | Workflow `output` | falls back to the standard envelope | `Script.Execute` (error) | `WorkflowOutputScriptFailed` |
 | Function `output` | `ExtensionExecutionFailed` | `Script.Execute` (error) | 10280 `FunctionOutputMappingFailed` |
 
+## Tasks run outside a binding
+
+Two tasks that run outside a task binding take the same blocks. The runner, the variables and publish validation are those of a task binding; a block **together with** a C# script is a publish error.
+
+| Site | JSON | Exclusive with |
+|---|---|---|
+| CacheAside source task | `config.sourceInput`, `config.sourceOutput` | `config.sourceMapping` — see [CacheAside](/docs/components/tasks/cache-aside) |
+| Agent tool (kind 1, task) | `tools[].binding.input`, `tools[].binding.output` | `tools[].binding.mapping` — see [Agent component](/docs/components/ai-agent/agent) |
+
+For CacheAside, the `sourceOutput` result is what is cached.
+
+## Deprecations
+
+<sup>New</sup> v0.0.107 Two uses of `location: "dynamicExpresso"` are deprecated. Both still work and only produce a warning; the fallback of the second one will be removed in a later release.
+
+| Use | What happens | Instead |
+|---|---|---|
+| `location: "dynamicExpresso"` on a task binding's `mapping` | The label is ignored; the mapping runs as a C# `IMapping` script, as it always has (an empty one is a no-op). Publish reports a **warning**. | Declarative `input` / `output` blocks for expression-based mappings; label the C# script with its file location |
+| A **C# script** labelled `dynamicExpresso` in a transition timer, a workflow or SubFlow-override `timeout.mapping`, an agent prompt or decision mapping, or `resourceLock.keyExpression` | It is evaluated as an expression first; when that fails it runs as C# as before and a warning is logged (EventId `10274`, `10283` for a lock key). When neither works, the expression's error is reported. | Rewrite the script as a Dynamic Expresso expression, or label the C# script with its file location |
+
 ## Example
 
 A working end-to-end scenario: [`vnext-example` · declarative-mapping-lab](https://github.com/burgan-tech/vnext-example/tree/master/tests/Core.IntegrationTests/Tests/DeclarativeMappingLab).

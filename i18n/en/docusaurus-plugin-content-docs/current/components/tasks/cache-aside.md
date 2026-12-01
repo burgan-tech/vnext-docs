@@ -74,6 +74,7 @@ Details: [v0.0.99 Breaking Changes](/blog/breaking-changes/breaking-changes-v0-0
 | `consistency` | string | No | `Eventual` (default) or `Strong` — passed to the state store on read and write |
 | `sourceTask` | object | **Yes** | Task executed on a miss: `key`, `domain`, `version` required; `flow` defaults to `sys-tasks`. **Any task type except CacheAside** — see [Source Task](#source-task) |
 | `sourceMapping` | ScriptCode | No | The **source task's** `IMapping`: `InputHandler` runs before the source call (URL/body, `SetKey`, …), `OutputHandler` after it. **The `OutputHandler` output is what gets cached**; without it the raw source `data` is cached |
+| `sourceInput` / `sourceOutput` | object | No | <sup>New</sup> v0.0.107 **Declarative** blocks (`select`, `into`, `set`) in place of `sourceMapping`: `sourceInput` shapes the source task's `config`, `sourceOutput` its result. **The `sourceOutput` result is what gets cached.** Not allowed together with `sourceMapping` — see [Declarative source blocks](#declarative-source-blocks) |
 | `bypassOnCacheError` | boolean | No | `true` (default): cache read/write failures fall back to the source (warning log `10176`). `false`: cache errors surface as a task failure (error boundary applies) |
 | `forceRefresh` | boolean | No | `true`: skip the cache read, always run the source and overwrite the entry. Default `false` |
 
@@ -127,6 +128,29 @@ public async Task<ScriptResponse> InputHandler(WorkflowTask task, ScriptContext 
 - The source runs through **its own type's executor**, exactly as it would in `onExecutionTasks`: same-domain trigger tasks via the in-process gateway, cross-domain via discovery.
 - The source has **no error boundary or journal row of its own**; the boundary applies once, on the CacheAside task.
 - `sourceMapping` runs on a throwaway context branch: side effects (Body merges, mutations, response slots) are **discarded**; only its returned output is cached and returned.
+
+### Declarative source blocks
+
+<sup>New</sup> v0.0.107 When the source call only copies a few fields, `sourceMapping` does not need a `.csx` file. `config.sourceInput` and `config.sourceOutput` use the **same** grammar, variables and runner as a task binding's `input` / `output` blocks — see [Declarative Task Mappings](/docs/components/declarative-mappings).
+
+```json
+"config": {
+  "key": { "location": "dynamicExpresso", "encoding": "NAT", "code": "\"customer:\" + context.Instance.Data.customerId + \":profile\"" },
+  "ttlInSeconds": 300,
+  "sourceTask": { "key": "get-customer", "domain": "core", "version": "1.0.0", "flow": "sys-tasks" },
+  "sourceInput": {
+    "set": { "$.url": "\"https://crm/customers/\" + urlEncode(data.customerId)" }
+  },
+  "sourceOutput": {
+    "select": "$.body",
+    "into": "$.profile"
+  }
+}
+```
+
+- `sourceInput` targets the source task's `config` fields (`$.url`, `$.body…`, `$.headers…`); `sourceOutput` reads the source result (`result`).
+- The value cached and returned by the task is the `sourceOutput` result; without blocks the raw source `data` is cached (as without `sourceMapping`).
+- Publish validates the blocks like a task binding's (errors are reported at `sourceInput.…` / `sourceOutput.…`). Blocks **together with** `sourceMapping` are rejected at publish; a definition stored with both before that check existed runs the script.
 
 ```csharp title="get-customer-source.csx (sourceMapping — the source task's IMapping)"
 public class GetCustomerSource : IMapping
@@ -214,6 +238,7 @@ Cache keys share the **same `custom:` prefix** as the [State Store task](./state
 | Cache failure, `bypassOnCacheError: true` | Warning log `10176`, fallback to source |
 | `sourceTask` is a CacheAside task | Rejected at execution, log `10177`: `...the source task 'x' cannot be a CacheAside task.` |
 | Invalid `key` / `sourceMapping` script | Validated and rejected at publish |
+| Invalid `sourceInput` / `sourceOutput` block, or blocks together with `sourceMapping` | Rejected at publish |
 
 ## Tracing
 

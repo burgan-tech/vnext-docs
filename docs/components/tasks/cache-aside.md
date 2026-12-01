@@ -74,6 +74,7 @@ Ayrıntılar: [v0.0.99 Breaking Changes](/blog/breaking-changes/breaking-changes
 | `consistency` | string | Hayır | `Eventual` (varsayılan) veya `Strong` — okuma ve yazmada state store'a geçirilir |
 | `sourceTask` | object | **Evet** | Cache miss'te çalıştırılan task referansı: `key`, `domain`, `version` zorunlu; `flow` verilmezse `sys-tasks`. **CacheAside dışında herhangi bir task tipi** olabilir — bkz. [Source Task](#source-task) |
 | `sourceMapping` | ScriptCode | Hayır | **Source task'ın** `IMapping`'i: `InputHandler` source çağrısından önce (URL/body ayarı, `SetKey` vb.), `OutputHandler` sonra çalışır. **Cache'e yazılan değer `OutputHandler` çıktısıdır**; verilmezse source'un ham `data`'sı cache'lenir |
+| `sourceInput` / `sourceOutput` | object | Hayır | <sup>New</sup> v0.0.107 `sourceMapping` yerine **bildirimsel** bloklar (`select`, `into`, `set`): `sourceInput` source task'ın `config`'ini şekillendirir, `sourceOutput` sonucunu. **Cache'e yazılan değer `sourceOutput` sonucudur.** `sourceMapping` ile birlikte verilmez — bkz. [Bildirimsel source blokları](#bildirimsel-source-blokları) |
 | `bypassOnCacheError` | boolean | Hayır | `true` (varsayılan): cache okuma/yazma hataları source task'a fallback yapar (uyarı logu `10176`). `false`: cache hataları task başarısızlığı olarak yüzeye çıkar (error boundary uygulanır) |
 | `forceRefresh` | boolean | Hayır | `true`: cache okuma atlanır; source task her zaman çalıştırılır ve kayıt üzerine yazılır. Varsayılan `false` |
 
@@ -127,6 +128,29 @@ public async Task<ScriptResponse> InputHandler(WorkflowTask task, ScriptContext 
 - Source, **kendi tipinin executor'ı** ile, `onExecutionTasks` içinde koşsaydı nasıl koşacaksa öyle çalışır ve yönlenir: aynı domain'deki trigger task'ları in-process gateway üzerinden, cross-domain olanlar discovery üzerinden.
 - Source'un **kendi error boundary'si ve journal satırı yoktur**; error boundary yalnızca bir kez, CacheAside task'ı üzerinde uygulanır.
 - `sourceMapping`, source için atılabilir (throwaway) bir context dalında çalışır: Body merge'leri, mutasyonlar ve response slot'ları gibi yan etkileri **atılır**; yalnızca döndürdüğü çıktı cache'lenir ve döner.
+
+### Bildirimsel source blokları
+
+<sup>New</sup> v0.0.107 Source çağrısı yalnızca birkaç alan kopyalıyorsa `sourceMapping` için `.csx` yazmak gerekmez. `config.sourceInput` ve `config.sourceOutput`, task binding'indeki `input` / `output` bloklarıyla **aynı** dilbilgisini, değişkenleri ve çalıştırıcıyı kullanır — bkz. [Bildirimsel Task Mapping'leri](/docs/components/declarative-mappings).
+
+```json
+"config": {
+  "key": { "location": "dynamicExpresso", "encoding": "NAT", "code": "\"customer:\" + context.Instance.Data.customerId + \":profile\"" },
+  "ttlInSeconds": 300,
+  "sourceTask": { "key": "get-customer", "domain": "core", "version": "1.0.0", "flow": "sys-tasks" },
+  "sourceInput": {
+    "set": { "$.url": "\"https://crm/customers/\" + urlEncode(data.customerId)" }
+  },
+  "sourceOutput": {
+    "select": "$.body",
+    "into": "$.profile"
+  }
+}
+```
+
+- `sourceInput`'un hedefi source task'ın `config` alanlarıdır (`$.url`, `$.body…`, `$.headers…`); `sourceOutput` source sonucundan (`result`) okur.
+- Cache'e yazılan ve task'ın döndürdüğü değer `sourceOutput` sonucudur; blok yoksa source'un ham `data`'sı cache'lenir (`sourceMapping`'siz durumdaki gibi).
+- Bloklar publish'te task binding blokları gibi doğrulanır (hatalar `sourceInput.…` / `sourceOutput.…` yolunda raporlanır). `sourceMapping` ile bloklar **birlikte** verilirse publish reddeder; bu kontrolden önce ikisiyle saklanmış bir tanım betiği çalıştırır.
 
 ```csharp title="get-customer-source.csx (sourceMapping — source task'ın IMapping'i)"
 public class GetCustomerSource : IMapping
@@ -214,6 +238,7 @@ Cache anahtarları, [State Store task](./state-store)'ı ile **aynı `custom:` p
 | Cache hatası, `bypassOnCacheError: true` | Uyarı logu `10176`, source'a fallback |
 | `sourceTask` bir CacheAside task'ı | Çalışma anında red, log `10177`: `...the source task 'x' cannot be a CacheAside task.` |
 | Geçersiz `key` / `sourceMapping` script'i | Publish sırasında doğrulanır ve reddedilir |
+| Geçersiz `sourceInput` / `sourceOutput` bloğu veya blokla birlikte `sourceMapping` | Publish sırasında reddedilir |
 
 ## Tracing
 

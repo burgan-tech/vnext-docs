@@ -455,6 +455,26 @@ Yalnız senkron start / transition cevabını şekillendirir; sub-flow instance'
 | Workflow `output` | standart zarfa düşer | `Script.Execute` (hata) | `WorkflowOutputScriptFailed` |
 | Function `output` | `ExtensionExecutionFailed` | `Script.Execute` (hata) | 10280 `FunctionOutputMappingFailed` |
 
+## Binding dışında çalışan task'lar
+
+Bir task binding'in dışında çalışan iki task da aynı blokları kabul eder. Çalıştırıcı, değişkenler ve publish doğrulaması task binding'iyle aynıdır; blok ile C# betiği **birlikte** publish hatasıdır.
+
+| Yer | JSON | Birlikte kullanılamaz |
+|---|---|---|
+| CacheAside source task'ı | `config.sourceInput`, `config.sourceOutput` | `config.sourceMapping` — bkz. [CacheAside](/docs/components/tasks/cache-aside) |
+| Agent tool'u (kind 1, task) | `tools[].binding.input`, `tools[].binding.output` | `tools[].binding.mapping` — bkz. [Agent bileşeni](/docs/components/ai-agent/agent) |
+
+CacheAside'da cache'e yazılan değer `sourceOutput` sonucudur.
+
+## Kullanımdan kaldırılanlar
+
+<sup>New</sup> v0.0.107 İki `location: "dynamicExpresso"` kullanımı kullanımdan kaldırıldı. İkisi de hâlâ çalışır ve yalnızca uyarı verir; ikincisinin geri dönüş yolu ileriki bir sürümde kaldırılacak.
+
+| Kullanım | Ne olur | Yerine |
+|---|---|---|
+| Task binding'inin `mapping`'inde `location: "dynamicExpresso"` | Etiket yok sayılır; mapping her zaman olduğu gibi C# `IMapping` betiği olarak çalışır (boşsa etkisizdir). Publish **uyarı** verir. | İfade tabanlı mapping için `input` / `output` blokları; C# betiğini dosya konumuyla etiketleyin |
+| Transition timer'ı, workflow veya SubFlow override `timeout.mapping`'i, agent prompt / decision mapping'i ya da `resourceLock.keyExpression`'da `dynamicExpresso` etiketli **C# betiği** | Önce ifade olarak değerlendirilir; olmazsa eskisi gibi C# olarak çalışır ve uyarı loglanır (EventId `10274`, kilit anahtarında `10283`). İkisi de olmazsa ifadenin hatası raporlanır. | Betiği Dynamic Expresso ifadesine çevirin ya da C# betiğini dosya konumuyla etiketleyin |
+
 ## Örnek
 
 Uçtan uca çalışan senaryo: [`vnext-example` · declarative-mapping-lab](https://github.com/burgan-tech/vnext-example/tree/master/tests/Core.IntegrationTests/Tests/DeclarativeMappingLab).
