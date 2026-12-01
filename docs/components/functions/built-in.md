@@ -44,6 +44,7 @@ vNext Runtime platformu, her workflow instance'ı için otomatik olarak kullanı
 | **Human Task** | Çağıranın sorumlu olduğu human task listesi (domain seviyesi) | `GET /{domain}/functions/human-task` |
 | **Instance Correlation** <sup>New</sup> v0.0.99 | Instance'ın başlattığı subflow/subprocess ağacı (aşağı yönlü, recursive) | `GET /{domain}/workflows/{workflow}/instances/{instance}/functions/instance-correlation` |
 | **File** <sup>New</sup> v0.0.100 | Instance verisindeki bir `x-storage` dosyasının baytları | `GET\|HEAD /{domain}/workflows/{workflow}/instances/{instance}/functions/file?file=` |
+| **Agent Runs** <sup>New</sup> v0.0.107 *(experimental)* | Instance'ın AI agent koşuları ve kararları (metadata) — bkz. [`agent-runs`](/docs/components/ai-agent/agent-runs) | `GET /{domain}/workflows/{workflow}/instances/{instance}/functions/agent-runs` |
 
 :::warning[`hierarchy` fonksiyonu kaldırıldı (v0.0.99)]
 Eski `…/functions/hierarchy` rotası v0.0.99 ile **kaldırıldı** ve yerini [`instance-correlation`](#instance-correlation-fonksiyonu) aldı. **Alias yoktur**: eski yol custom function çözümlemesine düşer ve `404` döner. Client'ları ve kayıtlı dashboard sorgularını (`Instance.Read/hierarchy` span'i → `Instance.Read/instanceCorrelation`) güncelleyin.

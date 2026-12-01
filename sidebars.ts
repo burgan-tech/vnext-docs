@@ -64,6 +64,17 @@ const sidebars: SidebarsConfig = {
             'components/tasks/dapr-pubsub',
             'components/tasks/dapr-binding',
             'components/tasks/dapr-http-endpoint',
+            'components/tasks/mcp',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'AI Agent (Experimental)',
+          link: { type: 'doc', id: 'components/ai-agent/index' },
+          items: [
+            'components/ai-agent/state',
+            'components/ai-agent/agent',
+            'components/ai-agent/agent-runs',
           ],
         },
         {
@@ -141,6 +152,7 @@ const sidebars: SidebarsConfig = {
         'configuration/task-invocation',
         'configuration/caller-role-provider',
         'configuration/python',
+        'configuration/ai-agent',
         'configuration/scripting',
         'configuration/server-timeout',
         'configuration/header-limits',

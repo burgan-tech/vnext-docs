@@ -53,7 +53,7 @@ Her task tanımı `task-definition.schema.json` şemasına uyar. Zorunlu alanlar
 
 ## Görev Türleri
 
-Runtime toplamda **23 task türü** çalıştırır. `@burgan-tech/vnext-schema@0.0.59` paketindeki `task-definition.schema.json` bunların **hepsini** tanımlar (type `23` Python, 0.0.59 ile şemaya girdi):
+Runtime toplamda **24 task türü** çalıştırır. `@burgan-tech/vnext-schema@0.0.62` paketindeki `task-definition.schema.json` bunların **hepsini** tanımlar (type `23` Python 0.0.59 ile, type `24` Mcp 0.0.62 ile şemaya girdi):
 
 | # | Görev Türü | Açıklama | Detay |
 |---|---|---|---|
@@ -80,6 +80,7 @@ Runtime toplamda **23 task türü** çalıştırır. `@burgan-tech/vnext-schema@
 | 21 | **FanOutTask** | Çalışma zamanında çözülen koleksiyonun her elemanı için iç task'ı paralel çalıştırma | [Fan-Out](./fan-out) |
 | 22 | **ExternalHttpTask** — *deprecated* v0.0.94 | HTTP çağrısını doğrudan Orchestrator içinde yürütme. v0.0.94'ten itibaren type `6` HTTP task varsayılan olarak zaten orchestrator-local çalışır (`Workflow:TaskInvocation`); yeni tanımlarda `6` kullanın | [External HTTP](./external-http) |
 | 23 | **PythonTask** — *v0.0.103'te değişti* | Domain'in kendi Python runtime container'ındaki isimli bir handler'ı Dapr üzerinden çağırır (`handler`, `input`, `timeoutSeconds`) | [Python](./python) |
+| 24 | **McpTask** — <sup>New</sup> v0.0.107 *experimental* | Uzak bir MCP sunucusunun tek bir operasyonunu streamable HTTP ile Orchestrator içinde çağırır; agent'ın `kind: 3` tool bağlaması | [Mcp](./mcp) |
 
 :::note[Şema sürümüne göre task türleri]
 `@burgan-tech/vnext-schema@0.0.55`–`0.0.58` paketlerindeki `task-definition.schema.json`, `attributes.type` enum'ında `1`–`22` değerlerini içerir; `23` (Python) enum'da yoktur — `npm run validate` Python task tanımını reddeder. **0.0.59** ile `23` enum'a ve handler kontratıyla (`handler` zorunlu, `script` / `executionMode` reddedilir) şemaya eklendi. Type `22` (External HTTP) 0.0.55 ile şemaya eklendi, ancak v0.0.94'ten beri **deprecated**'dır — yeni tanımlarda type `6` HTTP task kullanın. 0.0.54 ve öncesi şemalar yalnızca `1`–`21` değerlerini içerir. Ayrıntı: [External HTTP Task](./external-http), [Python Task](./python).
