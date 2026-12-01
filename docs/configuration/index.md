@@ -16,6 +16,7 @@ Bu bölümdeki sayfalar, platformun başlıca yapılandırma bloklarını host b
 | [URL Templates](./url-templates) | Gateway `BasePath` ve HATEOAS link şablonları | Orchestration |
 | [Service Discovery](./service-discovery) | Cross-domain endpoint çözümleme (`http`/`dapr`), registry cache | Orchestration |
 | [Caching](./caching) | Component/state/instance function cache TTL ve L1 katmanı | Orchestration |
+| [Native Redis](./native-redis) | <sup>New</sup> v0.0.108 Runtime'ın kendi cache ve kilitleri için `DistributedCache` / `DistributedLock` sağlayıcıları ve `Redis` bölümü | Orchestration, DbMigrator |
 | [Telemetry](./telemetry) | Tracing/metrics/logging detay seviyesi, OTLP, Dapr sidecar tracing | Orchestration, Execution, DbMigrator |
 | [Workflow Execution](./workflow-execution) | Transition job timeout, fan-out eşzamanlılığı, InstanceData yazım budget'ı | Orchestration |
 | [Task Invocation](./task-invocation) | Task'ların Orchestration içinde (Local) veya Execution'da (Remote) çalıştırılması, bağlantı ve timeout limitleri | Orchestration |

@@ -344,6 +344,10 @@ Rol değerlendirme semantiği (sistem rolleri, `$user` / `$userBehalfOf` / `$rol
 
 v0.0.99 ile `x-roles` girdisi tek bir `role` yerine `allOf` / `anyOf` kombinatörü de taşıyabilir (`{ "allOf": [ { "role": "..." }, ... ], "grant": "allow" }`); semantik ve publish kuralları için bkz. [Yetkilendirme → Kombinatörler](/docs/concepts/authorization#kombinatörler-allof--anyof). Kombinatörler `x-masking` / `x-encryption` muafiyet listelerinde (`roles`) **kabul edilmez**. Hatalı `x-roles` girdileri (ör. `$.context.` ile başlamayan dinamik yol) artık publish'te reddedilir; önceden runtime bunları sessizce atlıyordu.
 
+<sup>New</sup> v0.0.108 Bir dizinin `items`'ı içindeki property'de tanımlanan `x-roles` artık uygulanır: alan, çağıranın göremediği **her elemandan** çıkarılır; eleman düşürülmez. Kural anahtarı dizinin yolu + alandır (`documents.addedBy`). Ayrıntı: [Yetkilendirme → Field protection inside array items](/docs/concepts/authorization#field-protection-inside-array-items).
+
+<sup>New</sup> v0.0.108 Publish, runtime'ın hiç okumadığı yerlerdeki `x-roles` için **uyarı** loglar (publish yine başarılı olur): `$defs` / `$ref`, combinator'lar, koşullu şemalar, `additionalProperties`, `patternProperties`, `prefixItems`, tuple `items`, bir `items` şemasının kendisi, dizi olmayan bir değer ve aynı runtime yolunda iki tanım. Bu yerlerdeki `x-roles`'u erişilebilir property'lere taşıyın; aksi halde etkisi olmaz.
+
 ---
 
 ### `x-masking` — Maskeleme
@@ -378,6 +382,8 @@ v0.0.99 ile `x-roles` girdisi tek bir `role` yerine `allOf` / `anyOf` kombinatö
 - `keepFirst + keepLast` değer uzunluğuna eşit ya da büyükse değer **değiştirilmeden** döner.
 - Örnek: `TR330006100519786457841326` → `TR33********************26`.
 
+<sup>New</sup> v0.0.108 `x-masking` bir dizinin `items`'ı içinde de kullanılabilir (skaler `items` şeması dahil); maske her elemana okuma anında uygulanır.
+
 `SchemaMasking:Enabled=false` yalnızca `x-masking`'i kapatır; `x-roles` ve `x-encryption` etkilenmez.
 
 ---
@@ -395,7 +401,7 @@ v0.0.99 ile `x-roles` girdisi tek bir `role` yerine `allOf` / `anyOf` kombinatö
 
 #### Runtime kaynağı (at rest)
 
-`x-roles` ile aynı alan-yönetişim kapsamındadır ve workflow'un master (data) şemasında etkilidir. Yalnızca `type: "string"` olan ve iç içe `properties` üzerinden erişilen alanlarda kullanılabilir; aynı alanda `x-masking`, `x-filterOperators`, `x-sortable` veya `x-indexed` ile birlikte kullanılamaz.
+`x-roles` ile aynı alan-yönetişim kapsamındadır ve workflow'un master (data) şemasında etkilidir. Yalnızca `type: "string"` olan ve iç içe `properties` (<sup>New</sup> v0.0.108 veya bir dizinin `items`'ı) üzerinden erişilen alanlarda kullanılabilir; aynı alanda `x-masking`, `x-filterOperators`, `x-sortable` veya `x-indexed` ile birlikte kullanılamaz.
 
 ```json
 "email": {
@@ -484,6 +490,32 @@ Kapsam dışı (korumasız): transition geçmişi, `context.Related`, custom fun
 Daha önce önerilen `x-encrypt` keyword'ü hiçbir sürümde yayımlanmadı. Client tarafı şifreleme için `x-encryption` + `"source": "client"` kullanın; `x-encrypt` paket doğrulamasında reddedilir.
 :::
 
+#### Dizi elemanları içinde
+
+<sup>New</sup> v0.0.108 `x-masking` ve `x-encryption` (`source: runtime`) bir dizinin `items`'ı içinde de kabul edilir; her derinlikte ve skaler `items` şemasında (`items: { "type": "string" }`) çalışır.
+
+```json
+"documents": {
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "ssn": { "type": "string", "x-encryption": { "type": "encrypt", "roles": [ { "role": "morph-idm.auditor", "grant": "allow" } ] } }
+    }
+  }
+},
+"codes": { "type": "array", "items": { "type": "string", "x-encryption": { "type": "hash" } } }
+```
+
+- **`encrypt`:** her eleman kendi jetonudur. Jeton, elemanın **somut yoluyla** anahtarlanır (`documents[0].ssn`, `grid[1][0].cell`, `codes[2]`); script'te bir elemanı açmak için bu yolu kullanın: `await context.Instance.DecryptAsync("documents[0].ssn", cancellationToken)`. Şifre, **bağlama yoluna** (`documents[].ssn`) bağlıdır: jeton dizi içinde sıra değişikliği, ekleme ve silmeden sağ çıkar ama başka bir alanda açılmaz. Değişmeyen eleman jetonunu konumuyla korur; iki elemandaki aynı düz metin iki farklı jeton alır. Muaf çağıran her elemanın düz metnini, diğerleri her elemanın jetonunu görür.
+- **`hash`:** her eleman yazma anında kendi özetiyle değiştirilir.
+- **Jetonların geri gönderilmesi:** Bir merge diziyi bütün olarak değiştirir; bu yüzden bir elemanı düzenleyen gövde diğer elemanların jetonlarını ve özetlerini, belki kaymış konumlarda, geri gönderir. Bu kabul edilir; ancak her saklanan değer en fazla saklandığı kadar geri gönderilebilir, aksi halde **400 `Instance:100041`**. Mapping'ler bu sınıra tabi değildir.
+- **Sorgular:** `items` içindeki maskeli ya da şifreli bir yolda veya onun bir atasında (dizinin kendisi dahil) filtre, sıralama, `groupBy` ya da aggregation, `EnforceMasterSchemaFiltering` ne derse desin **400 `Validation:900010`** ile reddedilir.
+- **Önceden saklanan değerler:** Şema `items` içinde `hash` / `encrypt` tanımlamadan önce yazılmış değerler bir sonraki yazmaya kadar düz kalır ve bu arada okumada tamamen maskelenir.
+- **Geri alma:** Eski runtime'lar dizi jetonlarını açamaz. Şifrelemeyi binary downgrade ile değil `SchemaEncryption__EncryptWrites=false` ile geri alın; downgrade öncesinde eleman seviyesi maskelemeyi kaldırıp şemayı yeniden publish edin.
+
+Rol (`x-roles`) davranışı ve yazma koruması (`Instance:100056`) için bkz. [Yetkilendirme → Field protection inside array items](/docs/concepts/authorization#field-protection-inside-array-items).
+
 #### Okuma sırası
 
 Okuma yüzeylerinde dönüşümler sırayla uygulanır: önce `x-roles` (yetkisiz alan budanır), sonra `x-masking`, sonra `x-encryption` (yalnız `source: runtime` kuralları), en son `x-computed` (`evaluatedBy: runtime`, <sup>New</sup> v0.0.100). Computed alanlar bu üç adımdan geçmiş görünüm üzerinden hesaplanır.
@@ -495,7 +527,8 @@ Okuma yüzeylerinde dönüşümler sırayla uygulanır: önce `x-roles` (yetkisi
 | Kural | Açıklama |
 |-------|----------|
 | Yalnızca string | Property `type: "string"` (opsiyonel olarak `"null"` ile birlikte) olmalıdır |
-| Yalnızca iç içe `properties` | Keyword yalnız iç içe `properties` üzerinden erişilen alanda geçerlidir; `items`, `$defs`, kombinatör ya da koşul (`if/then`) altında reddedilir |
+| Yalnızca iç içe `properties` ve `items` | Keyword yalnız iç içe `properties` (<sup>New</sup> v0.0.108 veya bir dizinin `items`'ı) üzerinden erişilen alanda geçerlidir; `$defs`, kombinatör ya da koşul (`if/then`) altında reddedilir |
+| Sorgu keyword'lü ata <sup>New</sup> v0.0.108 | `items` içindeki maskeli ya da şifreli bir alanın atası `x-filterOperators`, `x-sortable` veya `x-indexed` taşıyorsa reddedilir |
 | Alan başına tek dönüşüm | `x-masking`, aktif bir `x-encryption` (`hash` / `encrypt`) ile aynı alanda bulunamaz |
 | Sorgu keyword'leri ile birlikte kullanılamaz | `x-filterOperators`, `x-sortable`, `x-indexed` ile birleştirilemez |
 | `hash` kısıtları | `roles`, `pattern`, `format`, `minLength`, `maxLength`, `enum`, `const` kabul etmez; `params` yalnız `algorithm` (`sha256` / `sha512`) |
@@ -511,10 +544,11 @@ Okuma yüzeylerinde dönüşümler sırayla uygulanır: önce `x-roles` (yetkisi
 
 | Kod | HTTP | Ne zaman |
 |-----|------|----------|
-| `Instance:100041` | 400 | İstek, ayrılmış `ENCRYPTED:` / `HASHED:` önekli bir değer getiriyor |
+| `Instance:100041` | 400 | İstek, ayrılmış `ENCRYPTED:` / `HASHED:` önekli bir değer getiriyor. <sup>New</sup> v0.0.108 Dizi içinde saklanan bir jeton ya da özet başka bir konumda geri gönderilebilir; ancak saklandığından daha çok kez gönderilirse yine bu kod döner |
 | `Instance:100043` | 503 | Instance korumalı değer taşırken şema çözümlenemiyor |
 | `Instance:100040` | 503 | Yazma, gizli anahtarı artık bulunmayan bir değeri ileri taşıyacak |
-| `Validation:900010` | 400 | Liste sorgusu bir `encrypt` yolu üzerinde filtreleme / sıralama / gruplama yapıyor |
+| `Validation:900010` | 400 | Liste sorgusu bir `encrypt` yolu üzerinde filtreleme / sıralama / gruplama yapıyor. <sup>New</sup> v0.0.108 `items` içindeki maskeli ya da şifreli bir yol veya onun atası da kapsanır (aggregation dahil) |
+| `Instance:100056` | 400 | <sup>New</sup> v0.0.108 Data mapping'i olmayan bir Manual transition gövdesi, elemanlarını çağıranın eksik (gizli ya da maskeli alanla) okuduğu bir diziyi yazıyor; kabulden önce reddedilir. Mesaj diziyi adlandırır, gizli alanları adlandırmaz |
 
 #### Konfigürasyon
 

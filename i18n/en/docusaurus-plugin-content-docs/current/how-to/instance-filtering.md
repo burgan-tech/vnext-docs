@@ -539,6 +539,8 @@ A scalar filter value longer than **1000 characters** (decoded .NET `string.Leng
 
 Querying a field that is **not filterable** in the master schema (`x-filterOperators` empty/absent), or using a **disallowed operator**, raises **`SchemaFilterValidationException`** (`Validation:900010`). The same applies to sorting via `x-sortable`. See [Schema-Driven Filterability & Sorting](#schema-driven-filterability--sorting).
 
+<sup>New</sup> v0.0.108 A filter, sort, `groupBy` or aggregation on an `x-masking` / `x-encryption` path inside an array's `items`, or on any ancestor of one (the array itself included; `includes` matches part of an element), is refused with this code whatever `EnforceMasterSchemaFiltering` says. A query cannot use an element position as a field name (each segment must start with a letter). See [Authorization → Field protection inside array items](/docs/concepts/authorization#field-protection-inside-array-items).
+
 Before v0.0.100 a schema that declared a query token (`ge`, `like` …) in `x-filterOperators` published, and every filter on that field then failed with this error. <sup>New</sup> v0.0.100 catches it at **publish** instead: `Field '<path>': x-filterOperators value 'ge' is not a declaration name; declare 'gte'.` For all publish messages see [Schema declaration vs. query token](#schema-declaration-vs-query-token).
 
 ---

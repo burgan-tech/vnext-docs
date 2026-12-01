@@ -105,6 +105,38 @@ Runtime v0.0.93 ile Dapr bileşenleri **yalnızca tüketen host'a** yüklenir (`
 v0.0.94'ten itibaren `http`, `daprservice`, `soap`, `statestore` ve `cacheaside` task'ları varsayılan olarak **Orchestrator process'i içinde** çalışır (`Workflow:TaskInvocation`). `statestore` / `cacheaside` bu yüzden orchestrator sidecar'ından bir `state` bileşeni ister: chart'ın varsayılan scope'u bunu sağlar; özel bir `storeName` kullanan task/function cache tanımlarında ilgili bileşenin scope'una **orchestrator app-id'si** de eklenmelidir, aksi halde ilk kullanımda çözümlenemez. Bileşen taşınamıyorsa `"statestore": "Remote"` / `"cacheaside": "Remote"` ile eski yol korunur. Ayrıntı: [Task Invocation](/docs/configuration/task-invocation).
 :::
 
+## Native Redis (system cache and locks)
+
+<sup>New</sup> runtime v0.0.108 ([vnext-helm-charts #48](https://github.com/burgan-tech/vnext-helm-charts/pull/48), chart `1.0.132` sonrası) — Runtime'ın kendi cache ve kilitleri artık Redis'e doğrudan bağlanır; orchestration host'u ve db-migrator bir `Redis__*` endpoint'i olmadan **açılmaz** (`No Redis endpoint is configured`). Chart bu ayarları `vnext.nativeRedisEnvVars` helper'ıyla **orchestrator** ve **db-migrator** ConfigMap'lerine yazar. Runtime tarafı: [Native Redis](/docs/configuration/native-redis).
+
+```yaml
+global:
+  nativeRedis:
+    cacheProvider: "redis"          # redis (varsayılan) | dapr (deprecated); başka değer render'ı durdurur
+    lockProvider: "redis"           # redis (varsayılan) | dapr (deprecated)
+    sentinelMasterName: "mymaster"  # Dapr bileşenlerindeki değerle aynı
+    username: ""                    # doluysa Redis__User render edilir
+    password: ""                    # yalnız Vault kapalıyken
+    sentinelPassword: ""            # yalnız Vault kapalıyken
+```
+
+Render edilen değişkenler:
+
+| Değişken | Kaynak |
+|---|---|
+| `DistributedCache__Provider` / `DistributedLock__Provider` | `global.nativeRedis.cacheProvider` / `lockProvider` |
+| `Redis__Mode` | `Sentinel` |
+| `Redis__Sentinel__Masters__0` | `global.nativeRedis.sentinelMasterName` |
+| `Redis__Sentinel__Sentinels__N` | `vnext.redisEndpoint` virgülle bölünerek (paketli `redis-sentinel` veya `global.externalRedis.endpoint`) |
+| `Redis__User` | `global.nativeRedis.username` doluysa |
+| `Redis__Password` / `Redis__Sentinel__Password` | Yalnız bileşenin `Vault__Enabled: "false"` olduğu durumda, `global.nativeRedis.password` / `sentinelPassword`'tan |
+
+- **Parolalar:** Vault açıkken (varsayılan) parola render edilmez. Runtime, `workflow-secret`'taki mevcut `redis-password` / `sentinel-password` anahtarlarını kendisi eşler; yeni Vault anahtarı gerekmez.
+- **`vnext-state` Dapr bileşeni kalmalı.** Domain State Store / CacheAside task'ları ve function `cache` blokları onu kullanmaya devam eder.
+- **Sağlayıcıyı tek values bloğundan verin.** Bir domain'in bütün host'ları aynı sağlayıcıyı kullanmalı; karışık bir deployment publish sonrası eski component sunar.
+- **Kapasite:** her orchestration pod'u bir multiplexed bağlantı ve bir subscription bağlantısı açar; Redis `maxClients` bütçesine ekleyin.
+- `dapr`, henüz Redis'e doğrudan erişemeyen ortamlar için deprecated geri dönüş ayarıdır. Bkz. [Breaking Changes: v0.0.108](/blog/breaking-changes/breaking-changes-v0-0-108).
+
 ## Dapr Name Resolution (cross-namespace) <sup>New</sup> chart 1.0.117
 
 Namespace-per-domain topolojisinde (`{env}-vnext-{domain}`) bir domain'in orchestrator'ı başka bir domain'i `vnext-{domain}-app.{namespace}` app-id'siyle çağırır. Bunun için çağıran sidecar'ın adres çözümü chart tarafından `appconfig` Dapr `Configuration`'ına yazılır:

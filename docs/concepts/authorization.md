@@ -128,6 +128,45 @@ Flow **master şeması**, şema property'lerinde **`x-roles`** keyword'ü tanım
 - Yapı ve örnekler için bkz. [Schema → Alan Bazlı Yetkilendirme: `x-roles`](/docs/components/schema#alan-bazlı-yetkilendirme-x-roles) ve [Schema Tanımı → `x-roles`](/docs/how-to/view-consept/schema-tanimi).
 - Keyword tanımı `vnext-schema` [view-vocab.json](https://github.com/burgan-tech/vnext-schema/blob/master/vocabularies/view-vocab.json)'da yer alır.
 
+### Field protection inside array items
+
+<sup>New</sup> v0.0.108 Bir dizinin `items`'ı içindeki property'de tanımlanan `x-roles`, `x-masking` ve `x-encryption` artık alanı **her elemanda** korur; derinlik sınırı yoktur (nesne dizileri, eleman içindeki diziler, dizi dizileri, skaler `items` şeması). Önceden `items` altındaki `x-roles` publish ediliyor ama **yok sayılıyordu** (alan her çağırana dönüyordu); `x-masking` ve `x-encryption` orada publish'te reddediliyordu ([vnext #1377](https://github.com/burgan-tech/vnext/pull/1377)).
+
+```json
+"documents": {
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "title":   { "type": "string" },
+      "addedBy": { "type": "string", "x-roles": [ { "role": "auditor", "grant": "allow" } ] }
+    }
+  }
+}
+```
+
+`auditor` rolü olmayan bir çağıran `documents: [ { "title": "…" }, … ]` okur.
+
+| Tanım | Kural anahtarı | Etki |
+|---|---|---|
+| `documents.items.properties.addedBy` üzerinde `x-roles` | `documents.addedBy` | Çağıranın göremediği her elemandan çıkarılır |
+| `documents.items.properties.pages.items.properties.reviewer` üzerinde `x-roles` | `documents.pages.reviewer` | Aynısı, bir seviye derinde |
+| `grid.items.items.properties.secret` (dizi dizisi) üzerinde `x-roles` | `grid.secret` | Aynısı |
+| `phones.items` (`type: "string"`) üzerinde `x-masking` | `phones` | Her eleman maskelenir |
+| `documents.items.properties.ssn` üzerinde `x-encryption: encrypt` | `documents.ssn` | Her eleman kendi jetonuyla şifrelenir |
+| `codes.items` (`type: "string"`) üzerinde `x-encryption: hash` | `codes` | Her eleman özetiyle saklanır |
+| Dizi property'sinin (`accounts`) kendisinde `x-roles` | `accounts` | Dizinin tamamı gizlenir (değişmedi) |
+
+- **Kural anahtarında eleman konumu yoktur.** Anahtar dizinin yolu + alandır (`documents.addedBy`).
+- **Alanlar, elemanlar değil.** Grant'lar eleman başına değil yol başına bir kez değerlendirilir: `x-roles` bir **alanı** her elemandan çıkarır, eleman düşürmez. `$.context` grant'ı elemana göre değişemez. İçeriğine göre eleman seçmek (rol bazlı menü gibi) kapsam dışıdır.
+- **Okuma yüzeyleri:** instance GET, liste, `functions/data`, senkron yanıt, Get* task'leri ve transition history. Data function cache generation'ı `v4`'e geçti.
+- **Yazma koruması:** Bir merge diziyi bütün olarak değiştirir. Elemanlarını eksik (bir alanı gizli ya da maskeli) okuyan bir çağıranın, data mapping'i olmayan bir Manual transition gövdesinde bu diziyi yazması kabulden önce **400 `Instance:100056`** ile reddedilir; aksi halde gizli alanlar her elemanda silinir ya da maske saklanırdı. Böyle bir diziyi düzenleyecek istemciye **mapping'li bir transition** verin: mapping saklanan veriyi filtresiz okur (`context.Instance.Data`).
+- **Hatalı grant:** `items` altındaki bir `x-roles` dizi değilse ya da bir girdisi çözümlenemiyorsa alan herkesten gizlenir (fail closed). Publish de `items` içindeki hatalı grant'ı reddeder.
+- **Get\* task geri yazımı:** `GetInstance` / `GetInstances` / `GetInstanceData` sonucu korumalı eleman alanlarını budanmış ya da maskeli getirir; bu diziyi geri yazan bir mapping alanı her elemanda kaybeder. Mapping'de diziyi `context.Instance.Data`'dan düzenleyin. Yazma koruması yalnız istemci gövdelerini kapsar.
+- **Rollout:** Eleman seviyesi korumaya dayanan şemaları, bütün orchestration pod'ları v0.0.108'e geçtikten sonra publish edin. Eski pod'lar bu kuralları yok sayar ve dizi jetonlarını açamaz.
+
+Şifreleme, eleman jetonları, `DecryptAsync` yolu ve sorgu kısıtları için bkz. [Schema Tanımı → `x-encryption`](/docs/how-to/view-consept/schema-tanimi#x-encryption--hash-ve-şifreleme). Runtime'daki kanonik tanım: [field-masking.md § Inside array items](https://github.com/burgan-tech/vnext/blob/master/docs/domain/field-masking.md#inside-array-items).
+
 Master şemanın davranışı ve neden `required` kullanılmaması gerektiği için bkz. [Schema → Master Schema Davranışı](/docs/components/schema#master-schema-davranışı).
 
 ---

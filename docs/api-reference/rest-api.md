@@ -748,6 +748,18 @@ Ayrıntı: [Dosya Alanları](/docs/how-to/file-fields), [Workflow → History Mo
 
 Ayrıntı: [Breaking Changes v0.0.105](/blog/breaking-changes/breaking-changes-v0-0-105), [Release v0.0.105](/blog/release-v0-0-105).
 
+### Hata kodları (v0.0.108)
+
+<sup>New</sup> v0.0.108 ile eklenen ve genişleyen hata kodları:
+
+| Kod | HTTP | Anlamı |
+|---|---|---|
+| `Instance:100056` | 400 | Data mapping'i olmayan bir Manual transition gövdesi, elemanlarını çağıranın eksik (gizli ya da maskeli alanla) okuduğu bir diziyi yazıyor. Merge diziyi bütün olarak değiştireceği için kabulden önce reddedilir. Böyle bir diziyi mapping'li bir transition ile düzenleyin |
+| `Instance:100041` | 400 | Genişledi: dizi içinde saklanan bir jeton ya da özet başka konumda geri gönderilebilir, ancak saklandığından daha çok kez gönderilemez |
+| `Validation:900010` | 400 | Genişledi: `items` içindeki maskeli ya da şifreli bir yol veya onun atası üzerinde filtre, sıralama, `groupBy` ya da aggregation, `EnforceMasterSchemaFiltering` ne olursa olsun reddedilir |
+
+Ayrıntı: [Yetkilendirme → Field protection inside array items](/docs/concepts/authorization#field-protection-inside-array-items), [Release v0.0.108](/blog/release-v0-0-108).
+
 ---
 
 ## ETag (Concurrent Update Control)

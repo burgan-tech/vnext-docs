@@ -147,6 +147,7 @@ const sidebars: SidebarsConfig = {
         'configuration/url-templates',
         'configuration/service-discovery',
         'configuration/caching',
+        'configuration/native-redis',
         'configuration/telemetry',
         'configuration/workflow-execution',
         'configuration/task-invocation',
