@@ -119,7 +119,7 @@ A flow's **master schema** can apply **field-level visibility** by defining the 
 
 <sup>New</sup> v0.0.100 — Read order: **`x-roles` → `x-masking` → `x-encryption` (`source: runtime` only) → `x-computed` (`evaluatedBy: runtime`)**. The encryption step applies only at-rest rules (`source: runtime`, the default); a `source: client` rule is never handled by the runtime (the value is stored and returned as the client sent it). Runtime computed fields come last and are evaluated over the view the caller can already see (pruned, masked, encrypted), so a computed field can never reveal a field the caller cannot see and takes no `x-roles` / `x-masking` of its own. See [Schema Definition](/docs/how-to/view-consept/schema-tanimi) and [Schema Roles](/docs/concepts/schema-roles).
 
-**Credential forwarding:** every outbound task type forwards the request headers `sub`, `act_sub`, `position`, `client_id`, `role` where the task mapping leaves them absent or empty; a mapping value wins. Values over 1024 characters or containing control characters are not forwarded, and a role resolved by morph-idm is never forwarded. To read as another identity, set the credential in the input mapping.
+**Credential forwarding:** outbound tasks forward the caller's request headers `sub`, `act_sub`, `position`, `client_id`, `role` where the task mapping does not set them; a mapping value wins. <sup>New</sup> v0.0.107 On the instance-calling tasks (`GetInstance` / `GetInstances` / `GetInstanceData`, `SubProcess` / `Start` / `DirectTrigger`) a credential the mapping sets **blank** is no longer filled in — it does not reach the target at all; HTTP, SOAP, DaprService and DaprHttpEndpoint tasks still fill a blank value from the caller — see [Caller credential on instance calls](#caller-credential-on-instance-calls). Values over 1024 characters or containing control characters are not forwarded, and a role resolved by morph-idm is never forwarded. To read as another identity, set the credential in the input mapping.
 
 > **Note:** `roles` and `queryRoles` are for transition and state authorization. Schema property **field visibility** uses the `x-roles` keyword (same shape: `role` + `grant`).
 
@@ -287,6 +287,53 @@ As of v0.0.79 every grant surface — transition `roles`, function `roles`, flow
 ## Caller-Role Provider <sup>New</sup> v0.0.88
 
 The caller role set that feeds the grant evaluation above is resolved through a pluggable provider — `default` (unchanged) or `morph-idm` (one memoized call per request scope to an external IDM). See [Configuration → Caller Role Provider](/docs/configuration/caller-role-provider) for details. <sup>New</sup> v0.0.96 `morph-idm` fails **open to an empty role set**: an error status, timeout, transport failure, unparseable body or `204` resolves to `[]` instead of a 403 (`Authorization:110004`), and callers with neither `act_sub` nor `client_id` are not sent to morph-idm at all — rule 5 and the allow-lists keep an outage from widening access. <sup>New</sup> v0.0.97 under `morph-idm` a non-blank `role` header **replaces** the service's answer (morph-idm is not called); `authorize?role=X` behaves like that header when the request carries none, and a real header wins. `transition.roles`, `availableIn[].roles`, `queryRoles` and schema `x-roles` semantics are unaffected; only the role-set source changes. The one exception is a direct custom function call, where `function.roles` is no longer enforced — see the table above. **Gateway precondition:** under both providers a client-supplied `role` header is taken at face value, so the gateway must strip or overwrite it (from the token), never pass it through or append to it.
+
+---
+
+## Caller credential on instance calls
+
+<sup>New</sup> v0.0.107 ([#1310](https://github.com/burgan-tech/vnext/pull/1310), **breaking**) When the runtime calls another instance — a **SubFlow start**, a **`SubProcess` / `Start` / `DirectTrigger`** task, or a **`GetInstance` / `GetInstances` / `GetInstanceData`** task — it presents a set of credential headers to the target: `sub`, `act_sub`, `position`, `client_id`, `role`. The mapping (the SubFlow input mapping's `Headers` or the task's `Headers`) and the caller's request are reconciled by **one rule**, per header; same-domain and cross-domain calls give the same outcome:
+
+| What the mapping did | What the target sees |
+|---|---|
+| Set the key to a non-blank value | The mapping's value |
+| Set the key to a blank value (`""`, whitespace, `null`) | The credential does **not** reach the target; the caller's value is **not** added |
+| Did not set the key | The caller's value (the parent hop's request header) |
+
+**Why:** a flow author blanks a credential on purpose, to stop the caller's identity reaching the target. Blank is a deliberate authorization decision, never "not set"; reading it as "not set" would refill the identity the author removed.
+
+```csharp
+// Excerpt: only InputHandler is shown.
+public class StartChildWithoutCallerSub : ScriptBase, ISubFlowMapping
+{
+    // `sub` is blank on purpose: the child starts without it and the caller's value is not added.
+    // `role` is not in the dictionary, so the caller's role is filled in.
+    public Task<ScriptResponse> InputHandler(ScriptContext context) =>
+        Task.FromResult(new ScriptResponse
+        {
+            Headers = new Dictionary<string, string?> { ["sub"] = "" }
+        });
+
+    // OutputHandler ... omitted
+}
+```
+
+**Behavior changes (v0.0.106 → v0.0.107):**
+
+- **A same-domain SubFlow now carries the caller's credential.** Before, a same-domain SubFlow child saw only the headers the mapping supplied (a cross-domain child already received the caller's). Now every key the mapping does not set is filled from the caller. As a result, a child state with `interaction.longPoll.roles` pauses for the **caller's roles** unless the parent blanks the headers the caller-role provider resolves roles from — `role` under the `default` provider, and under [`morph-idm`](/docs/configuration/caller-role-provider) also the identity headers sent to morph-idm (`sub`, `act_sub`, `position`, `client_id`). To keep a credential from the child, set it blank in the input mapping's `Headers`.
+- **A blank credential on a trigger task is no longer refilled.** On the six instance trigger tasks (`SubProcess`, `Start`, `DirectTrigger`, `GetInstance`, `GetInstances`, `GetInstanceData`) a credential left blank in `Headers` used to be silently filled from the caller; now it stays blank and does not reach the target. If you want the caller's value, **omit the key**.
+- **`sub` / `act_sub` are not completed from Activity baggage (the trace).** The caller's value comes only from the hop's request headers; on the cross-domain path the Execution host adds no identity of its own. A hop with no caller (a timer, an automatic transition) adds no credential — set it in the mapping if such a hop needs one.
+- **A same-domain call runs as its resolved credential.** An in-process call now runs as the user its resolved header set describes, not as the ambient pipeline caller; a SubFlow, SubProcess or Start child row is stamped from that set: **`CreatedBy` = `act_sub`**, **`CreatedByBehalfOf` = `sub`** (the same as a cross-domain child). `$InstanceStarter` on the child follows the mapping.
+- **Unreadable SubFlow mapping `Headers` fail the start.** A SubFlow input mapping's `Headers` is read only as a string dictionary (`Dictionary<string, string?>`), an object dictionary / `ExpandoObject` (values by their text), or a JSON object (`JsonElement`). Any other shape — an anonymous object, a script-defined class, a tuple, a string, a list — fails the SubFlow start (`Instance:100023`) before any child is started; before, it was silently ignored.
+- **A non-string value in a trigger task's headers no longer drops the header set.** A number or `true` / `false` is sent as its text; an object or array value counts as blank (for a credential key, the caller's value is withheld too). Before, one non-string value dropped the task's whole header set.
+
+**Not covered:** HTTP, SOAP, DaprService and DaprHttpEndpoint tasks keep the older rule — a blank credential in their mapping is filled from the caller.
+
+**Known difference:** a cross-domain SubFlow start also forwards `userId`, `given_name`, `family_name`, `act_uid` and `consent_id` from the ambient user; a same-domain start does not. This is kept on purpose.
+
+**Reach of a blank:** a blank applies to the header set of that one call. Requests that later reach the target directly carry their own requester's identity — for example a transition proxied through the parent to an active SubFlow child forwards the requester's headers, not the start mapping's.
+
+There is **no** configuration switch for the old behavior. Canonical runtime statement: [Role Grant Authorization → Caller credential on instance calls](https://github.com/burgan-tech/vnext/blob/master/docs/domain/role-grant-authorization.md#caller-credential-on-instance-calls).
 
 ---
 

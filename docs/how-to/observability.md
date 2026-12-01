@@ -305,6 +305,19 @@ Telemetri konfigürasyon anahtarları (OTLP endpoint, `DetailLevel`, `Additional
 `JobFailed` (40075) iki overload'lı tek olaydır ve bilerek korunmuştur. Boşluklar doldurulmaz (emekli bir id'ye kayıtlı sorgu olabilir). Aether **1.0.41** (v0.0.93) / **1.0.42** (v0.0.95) ile birlikte gelir.
 :::
 
+:::info[Script hataları exception ile loglanır — v0.0.107]
+<sup>New</sup> v0.0.107 — Script hataları artık yapılandırılmış EventId'lerle ve exception'la birlikte loglanır. Metin eşleştiren sorgu/alarmları EventId'ye taşıyın:
+
+| EventId | Olay | Not |
+|---|---|---|
+| 10270 | `ConditionScriptFailed` | Yapılandırılmamış `Condition script evaluation failed: {Error}` satırının yerini alır. Bu metni arayan sorgu ya da alarm **10270**'e taşınmalıdır |
+| 10273 | `TaskScriptFailed` | Bir task script'inin exception'ı, hata başına bir kez |
+| 10269 | `StartTransitionMappingFailed` | Start mapping'i başarısız oldu; start hatayla yanıt verir, incident kaydı oluşmaz |
+| 10130 | `InstanceFaultedDueToPipelineError` | Artık pipeline fault'unun arkasındaki exception'ı da taşır |
+
+Script'in gördüğü bir iptal (cancellation) script hatası olarak loglanmaz. Event teslimatı koruması ve `DROP` logları (40994, 40996, 40997, 40998) için bkz. [Event-Driven Workflow'lar](./event-driven-workflows).
+:::
+
 ## Bilinen sınırlar
 
 - **System-triggered job'lar** (timer transition, workflow timeout, long-poll ack-timeout) client isteğinden bağımsız ayrı trace'lerdir çünkü payload'ları hiçbir header taşımaz — bunları `vnext.instance.id` veya `correlation.id` ile korelasyonlayın.

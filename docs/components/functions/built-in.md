@@ -231,7 +231,7 @@ GET /{domain}/workflows/{workflow}/instances/{instance}/functions/state
 ```
 
 :::note[ResponseShapeVersion v14 <sup>New</sup> v0.0.99]
-State gövdesinin `ResponseShapeVersion` geçmişi: **v12** (v0.0.95 — `timeout` bloğu, scheduled girişlerde `annotations`, `interaction` yayın kuralı), **v13** (v0.0.98 — `terminate: false` etkileşim bloğunun yeniden yayınlanması), **v14** (v0.0.99 — `stateSubType`, `stateLabels`, `transitions[].labels`, `transitions[].target` ve nesneye dönüşen `timeout.target`). Her yükseltme mevcut tüm state ETag'lerini **bir kez** geçersiz kılar — 304 arkasında park etmiş client'lar bir sonraki poll'da 200 alır. Bu geçişlerde `StateFunctionCache`'i **kapatmayın**; versiyon değişimi cache tarafından yönetilir.
+State gövdesinin `ResponseShapeVersion` geçmişi: **v12** (v0.0.95 — `timeout` bloğu, scheduled girişlerde `annotations`, `interaction` yayın kuralı), **v13** (v0.0.98 — `terminate: false` etkileşim bloğunun yeniden yayınlanması), **v14** (v0.0.99 — `stateSubType`, `stateLabels`, `transitions[].labels`, `transitions[].target` ve nesneye dönüşen `timeout.target`). <sup>New</sup> v0.0.107 **v15** — `transitions[].view.loadData` binding'in değerini taşır (bkz. [Transition view'ının `loadData` değeri](#transition-viewının-loaddata-değeri)). Her yükseltme mevcut tüm state ETag'lerini **bir kez** geçersiz kılar — 304 arkasında park etmiş client'lar bir sonraki poll'da 200 alır. Bu geçişlerde `StateFunctionCache`'i **kapatmayın**; versiyon değişimi cache tarafından yönetilir.
 :::
 
 :::warning[`timeout.target` artık bir nesne (v0.0.99, breaking)]
@@ -277,11 +277,39 @@ v0.0.99 öncesinde `timeout.target` düz bir **string** (hedef state key'i) idi;
 | `transitions[].annotations` | `object` | Transition tanımının `annotations` değeri (passthrough). <sup>New</sup> v0.0.95 `kind: "scheduled"` girişlerde de bulunur — job'ın kaynak state'indeki transition tanımından çözülür |
 | `transitions[].view` | `object` | Transition için view bilgisi |
 | `transitions[].view.hasView` | `boolean` | Bu transition için view olup olmadığı |
+| `transitions[].view.loadData` | `boolean` | <sup>New</sup> v0.0.107 Transition'ın view binding'inde tanımlı `loadData` değeri — `false` ise form boş açılır. Tanımsızsa `true` (parent'ın eklediği shared transition'da `false`); birden çok view girdisinde **ilk** girdinin değeri — bkz. [Transition view'ının `loadData` değeri](#transition-viewının-loaddata-değeri) |
 | `transitions[].schema` | `object` | Transition için şema linki (tanımlıysa) |
 | `transitions[].schema.hasSchema` | `boolean` | Bu transition için şema olup olmadığı. <sup>New</sup> v0.0.105 Yalnızca **bildirime** bakar (`schema` ya da boş olmayan `schemas`), `hasView` gibi — kural tabanlı `schemas` listesinde bu çağıran için hiçbir entry eşleşmese bile `true` olabilir; o durumda schema fonksiyonu `404` döner |
 | `transitions[].schema.href` | `string` | transitionKey ile Schema fonksiyon endpoint URL'i |
 | `incident` <sup>New</sup> | `object` | Instance'ın hata/incident durumunu anlatan link bloğu — bkz. [Incident bloğu](#incident-bloğu) v0.0.92 |
 | `eTag` | `string` | Cache doğrulama için ETag |
+
+### Transition view'ının `loadData` değeri
+
+<sup>New</sup> v0.0.107 ([#1319](https://github.com/burgan-tech/vnext/pull/1319)) Her `transitions[]` girdisinin `view.loadData` alanı, o transition'ın **view binding'inde tanımlanan** `loadData` değerini taşır. Önceden aktif bir subflow dışındaki transition her zaman `true` dönüyordu — `loadData: false` tanımlanmış bir form kaydın verisiyle dolu açılıyordu — ve subflow çalışırken listelenen, parent'ın eklediği shared transition her zaman `false` dönüyordu.
+
+```json
+{ "name": "request-info", "view": { "href": ".../functions/view?transitionKey=request-info", "hasView": true, "loadData": false } }
+```
+
+| Binding | `hasView` | `loadData` |
+|---|---|---|
+| `loadData: false` | `true` | `false` |
+| `loadData: true` | `true` | `true` |
+| `loadData` tanımsız | `true` | `true` ¹ |
+| View yok | `false` | `true` ¹ |
+| Birden çok view girdisi | `true` | **ilk** girdinin değeri |
+| Subflow'un kendi girdisi (subflow aktif) | subflow'un cevabı | subflow'un cevabı |
+| Scheduled giriş (`kind: "scheduled"`) | `false` | `false` |
+
+¹ Instance'ın kendi transition'ları için. Subflow aktifken **parent'ın eklediği** shared transition her iki satırda `false` döner (`hasView` gösterildiği gibi kalır). Bu yol farkı bilinçlidir ve değişmedi.
+
+- **İlk girdi kuralı:** Birden çok view girdisi olduğunda state fonksiyonu girdilerin `rule`'larını değerlendirmez; **ilk** girdinin `loadData`'sını raporlar (state'in kendi view linkinde olduğu gibi). View fonksiyonu ise girdiyi kurallarına göre seçer. Belirli bir değere ihtiyacınız varsa **tüm girdilere aynı `loadData`'yı verin**; aksi halde sonraki bir girdiden sunulan form, o girdinin tanımına rağmen boş (ya da dolu) açılabilir.
+- **Subflow girdileri:** Aktif bir subflow'un kendi girdileri subflow runtime'ının cevabını taşır; parent bu cevabı aynen iletir. Bu yüzden subflow'un domain'ini parent'ınkinden **önce ya da birlikte** deploy edin — eski runtime'daki bir subflow `true` dönmeye devam eder ve parent'ın cache versiyon yükseltmesi bunu değiştirmez.
+- `ResponseShapeVersion` **v15**'e yükseldi: 304 arkasında park etmiş bir long-poller düzeltilmiş gövdeyi bir kez (200 ile) alır.
+- View fonksiyonunun kendi yanıtı `loadData` taşımaz; değişiklik yalnız state fonksiyonundadır.
+
+Binding tarafı için bkz. [Workflow](/docs/components/workflow) → Transition Yapısı → "Transition view binding'i".
 
 ### Interaction bloğunun yayın kuralı
 

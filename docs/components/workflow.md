@@ -348,6 +348,7 @@ State Function yanıtında bu değer v0.0.99'dan itibaren üst seviye `stateSubT
 - `history: "none"` bir parent'ın SubFlow child'ı da `none` olmalıdır — bkz. [History Modu → SubFlow kuralı](#subflow-kuralı).
 - **Çözülmüş sürüm** <sup>New</sup> v0.0.102: parent, correlation'a child'ın **çözülmüş** sürümünü (child start yanıtındaki `flowVersion`) yazar — `process.version`'daki yazılmış referansı (`1.0`, `latest`) değil. Parent'ın sonraki okumaları (forward, descent, human task, retry) floating referansı yeniden çözmez; child'ın varsayılan sürümü sonradan değişse de çalışan child kendi sürümünde kalır. `flowVersion` döndürmeyen eski bir uzak runtime'da yazılmış referans korunur. Bkz. [Flow Varsayılan Sürümü](/docs/concepts/flow-default-version).
 - **Taşınan header'lar** <sup>New</sup> v0.0.102: child'ı sonlandıran isteğin (finish/exit, cancel ya da istek üzerinde fault) header'ları parent'a taşınır. Parent'ın output mapping'i bunları `context.Headers` olarak görür ve parent'ın resume hop'u varsayılan olarak bu header'larla çalışır (auto koşulları, onEntry task'leri, sonraki subflow'un input mapping'i). Timer / timeout ile biten child hiçbir header taşımaz. İçerik, hariç tutulan header'lar ve opt-out için bkz. [Interfaces](/docs/components/interfaces).
+- **Child'a giden credential** <sup>New</sup> v0.0.107 (**breaking**): same-domain SubFlow child'ı da artık çağıranın `sub`, `act_sub`, `position`, `client_id`, `role` header'larını taşır — input mapping'in `Headers`'ında set edilmeyen her anahtar çağırandan doldurulur, boş set edilen hiç gitmez; child satırı `CreatedBy` = `act_sub`, `CreatedByBehalfOf` = `sub` ile damgalanır. `Headers` yalnız string/object sözlük, `ExpandoObject` ya da JSON object olabilir; başka biçim start'ı fail eder. Kural ve davranış değişiklikleri: [Yetkilendirme → Caller credential on instance calls](/docs/concepts/authorization#caller-credential-on-instance-calls).
 
 #### Sync SubProcess task çıktısında child state'i
 
@@ -693,7 +694,7 @@ Kanonik adım sırası (pipeline `LifecycleOrder` değerleri), her trigger tipin
 | `description` <sup>New</sup> v0.0.107 | string | Hayır | Transition'ın **ne zaman** geçerli olduğunu anlatan serbest metin. AiAgent state'inde modelin aday için gördüğü metindir; hiçbir zaman kural olarak değerlendirilmez — bkz. [AiAgent State → Adaylar](./ai-agent/state#adaylar-ve-karar) |
 | `rule` | object \| null | **Koşullu** | Kural betiği. `triggerType: 1` (auto) ise **zorunlu** (triggerKind 10 hariç). <sup>New</sup> v0.0.107 AiAgent state'inde (`stateType: 6`) kuralsız otomatik transition geçerlidir: kararını agent verir |
 | `timer` | object \| null | **Koşullu** | Timer betiği (`ITimerMapping`). `triggerType: 2` (scheduled) ise **zorunlu**. Schedule transition'ın nasıl timer ürettiği için bkz. [Timer mapping](/docs/components/mappings#timer-mapping) |
-| `view` | object \| null | Hayır | Transition view tanımı. Yalnızca `triggerType: 0` (manual) için geçerli |
+| `view` | object \| null | Hayır | Transition view tanımı. Yalnızca `triggerType: 0` (manual) için geçerli. `loadData` davranışı için bkz. [Transition view binding'i](#transition-view-bindingi) |
 | `onExecutionTasks` | array | Hayır | Transition sırasında çalıştırılacak task listesi |
 | `mapping` | object \| null | Hayır | Transition input mapping betiği |
 | `output` | object \| null | Hayır | `mapping` yerine bildirimsel blok (`mapping` ile birlikte kullanılamaz; otomatik/zamanlanmış transition'da yok) — bkz. [Task binding dışındaki bloklar](./declarative-mappings#task-binding-dışındaki-bloklar) |
@@ -702,6 +703,23 @@ Kanonik adım sırası (pipeline `LifecycleOrder` değerleri), her trigger tipin
 | `annotations` <sup>New</sup> | object \| null | Hayır | Client-side filtreleme ve UI bağlamı için key-value metadata. Platform annotations değerlerini yorumlamaz (passthrough). Çakışmaları önlemek için namespace'li key'ler kullanın (örn. `ui/visible-in`, `ui/priority`) |
 | `event` <sup>New</sup> | object \| null | **Koşullu** | Transition seviyesi event tanımı. `triggerType: 3` ise **zorunlu**. Ayrıntı: [Event Transition](#event-transition) |
 | `resourceLock` <sup>New</sup> | object \| null | Hayır | Transition sırasında çalışan dağıtık kaynak kilidi (Dapr `lock.redis`). Yalnızca **Manual** profilde çalışır; start, state-level ve shared transition'larda geçerlidir. Ayrıntı: [Kaynak Kilitleme](/docs/how-to/resource-lock) |
+
+### Transition view binding'i
+
+Transition'ın `view` bloğu (tek binding ya da kural tabanlı `views` girdileri — bkz. [View Seçimi](/docs/how-to/view-selection)) state'in view bloğuyla aynı şekli taşır: `view` (referans), `loadData`, `extensions`.
+
+```json
+{ "key": "request-info", "target": "...", "view": { "view": { "key": "info-form", "domain": "core", "version": "1.0.0", "flow": "sys-views" }, "loadData": false } }
+```
+
+<sup>New</sup> v0.0.107 ([#1319](https://github.com/burgan-tech/vnext/pull/1319)) State fonksiyonu her transition girdisinde (`transitions[].view.loadData`) bu binding'de tanımlanan değeri raporlar; önceden aktif subflow dışındaki transition her zaman `true` dönüyordu:
+
+- **`loadData: false`** → transition formu **boş açılır** (client instance verisini yüklemez).
+- **`loadData` tanımsız** → transition formu için `true` sayılır (form kaydın verisiyle dolu açılır). İstisna: subflow aktifken parent'ın eklediği shared transition `false` döner.
+- **Birden çok view girdisi:** view fonksiyonu girdiyi kurallarına göre seçer, ama state fonksiyonu kuralları değerlendirmez ve **ilk** girdinin `loadData`'sını raporlar. Belirli bir değere ihtiyacınız varsa **tüm girdilere aynı `loadData`'yı verin**; aksi halde sonraki bir girdiden sunulan form o girdinin tanımına rağmen boş (ya da dolu) açılabilir.
+- **Subflow:** aktif subflow'un kendi transition girdileri subflow'un cevabını taşır — subflow domain'ini parent'tan önce ya da birlikte deploy edin.
+
+Tam tablo: [Built-in Functions](/docs/components/functions/built-in) → State Fonksiyonu → "Transition view'ının `loadData` değeri".
 
 ### `triggerType` Enum Değerleri
 
@@ -1074,6 +1092,20 @@ Otomatik transition'lar **her** `updateData` sonrasında değerlendirilir; böyl
 
 Alt akışları varsa onlara da **cancel** bildirisi yayınlar. Alt akışlarda cancel tanımı **yoksa** bypass edilir.
 
+**Faulted instance'ı kapatmak.** <sup>New</sup> v0.0.107 ([#1343](https://github.com/burgan-tech/vnext/pull/1343)) Ayrılmış `cancel` (`PATCH …/instances/{instance}/transitions/{cancel key}`) **Faulted bir instance'ta kabul edilir** — önceden `400` `Instance:100018` dönüyordu. Cancel instance'ın incident'larını resolve eder (incident'lar resolved olarak listelenmeye devam eder), başarısız hop'un kaydını kapatır, instance'ı iptal eder (`C`) ve Faulted durumdaki SubFlow child'larını da iptal eder. Faulted instance'ta cancel **her zaman inline** çalışır: `sync=false` olsa da yanıt `200` ve son status'tur.
+
+```http
+PATCH /api/v1/{domain}/workflows/{workflow}/instances/{instance}/transitions/cancel?sync=false
+{ "attributes": {} }
+
+200 { "id": "…", "status": "C" }
+```
+
+- Faulted bir instance'ın kabul ettiği **tek** transition budur: `exit`, `updateData`, normal ve shared transition'lar hâlâ `400` `Instance:100018` döner.
+- `availableIn`'i mevcut state'i dışarıda bırakan bir cancel yine reddedilir (`Transition:100024`).
+- Başarısız bir `cancel`'ın sync yanıtı `"status": "F"` taşır (önceden instance Faulted iken `A` diyordu).
+- Faulted instance'ı yeniden denemek (`retry`) için bkz. [Instance Incidents](/docs/concepts/incidents) (Retry semantiği bölümü).
+
 ### Exit Transition
 
 Cancel ile aynı yapıda. **Client implementasyonlarında** ekran çıkışları veya ekrandan ayrılma durumlarında aktif instance'ları sonlandırır.
@@ -1081,6 +1113,8 @@ Cancel ile aynı yapıda. **Client implementasyonlarında** ekran çıkışları
 ### Update Data Transition
 
 Cancel ile aynı yapıda, tek fark: `target` her zaman `$self` olmalıdır. Instance datasını instance'ı kilitlemeden güncellemek — ve paralel senaryolarda instance'ı ilerletmek — için kullanılır. Yürütme semantiği (lock/busy muafiyeti, subflow'da parent'ta karşılanma, auto değerlendirmesi) için bkz. [Transition Yürütme Modeli](#transition-yürütme-modeli-lock-ve-busy-check).
+
+<sup>New</sup> v0.0.107 Başarısız bir `updateData`'nın sync yanıtı `"status": "F"` taşır (önceden instance Faulted iken `A` diyordu). Faulted bir instance `updateData`'yı kabul etmez (`400` `Instance:100018`); mapping'i, master şema kontrolü ya da key kontrolü (`Instance:100019`) başarısız olan bir `updateData` `retry` ile yeniden çalıştırılabilir — bkz. [Instance Incidents](/docs/concepts/incidents) (Retry semantiği bölümü).
 
 :::info[Well-known transition'ların keşfi ve yetkisi <sup>New</sup>]
 `cancel`, `updateData` ve `exit` artık State fonksiyonunun `availableTransitions` listesinde — trigger tipine ve `availableIn` kapsamına göre — **configured key**'leriyle listelenir ve `roles` tanımları diğer transition'lar gibi listeyi **filtreler** (önceden `updateData`/`exit` üzerindeki `roles` hiç değerlendirilmiyordu). Roller execution'da enforce edilmez; `roles` client'a *ne sunulacağını* belirler. Execution tarafında ise `availableIn` **state gate** olarak uygulanır: kapsam dışı bir state'ten gelen istek `Transition:100024` ile reddedilir (önceden her state'ten çağrılabiliyordu). Bkz. [Built-in Functions → Well-known transition'lar listede](/docs/components/functions/built-in#well-known-transitionlar-listede).
@@ -1357,6 +1391,8 @@ Transition tanımına eklenen `resourceLock` bloğu, paylaşılan bir kaynağı 
 :::caution
 Instance data her state'de merge ile genişlediğinden master schema'da **`required` kullanılmamalı** ve **`additionalProperties: true`** olmalıdır. Alan görünürlüğü (`x-roles`), filtrelenebilirlik/sıralanabilirlik (`x-filterOperators` / `x-sortable`) gibi davranışlar da master şemada tanımlanır. Davranış kuralları, filtering ve view kullanımı için bkz. [Schema → Master Schema Davranışı](/docs/components/schema#master-schema-davranışı).
 :::
+
+<sup>New</sup> v0.0.107 ([#1327](https://github.com/burgan-tech/vnext/pull/1327)) Start ve transition istekleri kabul edilmeden önce iki şemaya karşı doğrulanır: önce transition'ın kendi şeması, sonra (state-machine politika kontrolünden sonra) master schema — istek gövdesi mevcut instance verisine merge edilmiş haliyle. **Transition şeması master schema'dan genişse** (master'ın reddettiği bir alanı kabul ediyorsa) istek artık anında `400` `App:900002` ile reddedilir (transition şeması reddiyle aynı yanıt şekli; async istek kuyruğa hiç alınmaz) — önceden `200` / `202` dönüp sonradan **faulted instance** ya da başarısız job olarak keşfediliyordu. Bu yüzden transition şemalarını master schema ile uyumlu yazın. `mapping`'li transition'lar, aktif SubFlow'a iletilen key'ler, otomatik / zamanlanmış / event hop'lar, `x-encryption` yollu şemalar ve dosya node'u taşıyan gövdeler önizlenmez; bunlar yalnız veri yazımında doğrulanır. Kapatma anahtarı: `WorkflowExecution:InstanceDataWrite:IntakeMasterSchemaPreview` (varsayılan `true`).
 
 ### Functions ve Extensions
 

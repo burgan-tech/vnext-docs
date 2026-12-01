@@ -7,7 +7,7 @@ description: Bir flow sürümünü yayınlamak onu varsayılan yapmaz — sys-ve
 
 # Flow Varsayılan Sürümü (Publish ≠ Activate)
 
-v0.0.102 ile bir flow sürümünü **yayınlamak** (publish) onu **erişilebilir** yapar, ama **varsayılan** yapmaz. Bir flow'un varsayılan sürümü, `sys-version-registry` sistem flow'unda tutulan bir **pointer** ile belirlenir: sürüm belirtmeyen, `latest` diyen ya da kısmi sürüm (`2`, `2.1`) isteyen her start bu pointer'a göre çözülür. Pointer'ın üstündeki yayınlanmış sürümler **bekleyen** (pending) kalır; onlara yalnızca açıkça sürüm isteyen bir çağrı ulaşır.
+v0.0.102 ile bir flow sürümünü **yayınlamak** (publish) onu **erişilebilir** yapar, ama **varsayılan** yapmaz. Bir flow'un varsayılan sürümü, `sys-version-registry` sistem flow'unda tutulan bir **pointer** ile belirlenir: sürüm belirtmeyen, `latest` diyen ya da kısmi sürüm (`2`, `2.1`) isteyen her start bu pointer'a göre çözülür. Pointer'ın üstündeki yayınlanmış sürümler **bekleyen** (pending) kalır; onlara yalnızca açıkça sürüm isteyen bir çağrı ulaşır. **Publish pointer'ı asla taşımaz:** pointer set edilmişken yeni yayınlanan bir sürüm, `set-default` pointer'ı ona taşıyana kadar (ya da kısmi bir pointer'ın hattına düşüp D'yi kendiliğinden ilerletene kadar) bekler.
 
 Politika **flow başına opt-in**'dir: registry'de kaydı olmayan bir flow birebir eskisi gibi davranır (en yeni yayınlanmış sürüm). Sürüm belirten bir yayın stratejisi kurmak isteyen domain ekipleri pointer'ı yazar; diğer herkes için hiçbir şey değişmez.
 
@@ -189,9 +189,86 @@ v0.0.102 ile instance listesi, tekil GET ve `GetInstances` / `GetInstance` task'
 - Önbellek çözümleme span'i: `vnext.flow.version.pointer`, `vnext.flow.version.source` (`automatic` / `explicit` / `default` / `ceiling`).
 - Loglar: 20500 politika ile çözüldü, 20501 geçersiz varsayılan, 20502 registry okunamadı, 20503 registry invalidate edildi, 20504 invalidation başarısız.
 
+## Yeni instance hangi sürümde başlar?
+
+<sup>New</sup> v0.0.107 — Yeni bir instance, isteğinin çözüldüğü tam sürüme ömür boyu sabitlenir; bu yüzden yanlış bir çözümleme istekten çok sonra da etkisini sürdürür. Bir publish'ten sonra yeni instance'lar beklenmedik bir sürümde başlıyorsa nedenini veritabanı erişimi olmadan üç çağrıyla bulabilirsiniz ([#1316](https://github.com/burgan-tech/vnext/pull/1316)):
+
+| Çağrı | Neyi söyler |
+|---|---|
+| `GET /api/v1/{domain}/components/{type}/{key}/versions` | Veritabanından: yayınlanmış sürümler, pointer ve sürüm belirtmeyen bir isteğin **çözülmesi gereken** sürüm (`latest`) |
+| `GET /api/v1/{domain}/components/{type}/{key}` | Cache üzerinden: sürüm belirtmeyen bir isteğin **şu an** çözüldüğü sürüm — yeni instance'ların başladığı sürüm |
+| `GET /api/v1/{domain}/components/{type}/{key}/{version}` | Aynısı, bir yazım için (`1.0.0`, `1.0`, `1`); tam sürüm birebir o sürümü döner |
+
+`{type}` URL token'ıdır: `workflows`, `tasks`, `functions`, `views`, `extensions`, `schemas`, `mappings`, `agents`.
+
+### Sürüm listesi
+
+```http
+GET /api/v1/contract/components/workflows/contract-approval-workflow/versions?page=1&pageSize=20
+```
+
+```json
+{
+  "type": "workflows",
+  "componentTypeKey": "sys-flows",
+  "domain": "contract",
+  "key": "contract-approval-workflow",
+  "totalVersions": 190,
+  "latest": { "version": "1.0.0-pkg.1.0.350+contract", "outcome": "resolved", "source": "automatic" },
+  "items": [
+    { "version": "1.0.0-pkg.1.0.350+contract", "publishedAt": "2026-11-09T09:28:04Z", "latestRow": true },
+    { "version": "1.0.0-pkg.1.0.349+contract", "publishedAt": "2026-11-08T14:02:11Z", "latestRow": false }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "hasNext": true
+}
+```
+
+| Alan | Anlamı |
+|---|---|
+| `totalVersions` | Yayınlanmış sürüm sayısı; `items` ile aynı sayım (sürüm başına bir kayıt) |
+| `defaultVersion` | `sys-version-registry` pointer'ı. Yalnızca workflow'larda; pointer yoksa (Automatic) alan **hiç yazılmaz** — API her `null` alanı atlar |
+| `latest.version` | Sürüm belirtmeyen bir isteğin veritabanına göre çözüldüğü sürüm — cache girdileri süresi dolduğunda cache'in vermesi gereken cevap |
+| `latest.outcome` | `resolved`, `notFound` ya da `pointerInvalid` (iyi biçimli ama yayınlanmış hiçbir sürümle eşleşmeyen pointer; sürümsüz bir start bunu `409` `Instance:100052` ile reddeder) |
+| `latest.source` | `automatic` (pointer yok, yayınlanmış en yüksek sürüm) ya da `default` (pointer karar verdi) |
+| `items[]` | En yeni publish önce: `version`, `publishedAt`, `latestRow`. Body taşımaz |
+| `items[].latestRow` | Store'un "latest" olarak işaretlediği satır — şimdiye kadar yazılmış **en yüksek** sürüm; instance API'sinin bileşen için gösterdiği tanım budur. Daha yüksek bir sürümden sonra eski bir build yayınlamak işareti yüksek olanda bırakır, yani `latestRow` her zaman son publish değildir |
+| `page` / `pageSize` / `hasNext` | Sayfalama; `pageSize` varsayılanı 20, en fazla 100'e kırpılır (yanıt kullanılan değeri döner) |
+
+Hata yanıtları — bir start'ın alacağı cevaplarla aynı:
+
+| HTTP | Kod | Ne zaman |
+|---|---|---|
+| `404` | — | Bileşenin yayınlanmış hiç sürümü yok |
+| `409` | `Instance:100052` | Saklanan pointer hatalı biçimde |
+| `503` | `Instance:100053` | Registry okunamadı (geçici) |
+
+Endpoint diğer component discovery okumalarıyla aynı erişime sahiptir (Swagger'da gizli, onlar gibi gateway arkasında); yalnızca sürüm metadata'sı ve pointer döner, asla bileşen body'si ya da instance verisi dönmez.
+
+### Karşılaştırma ve yeniden çözümleme
+
+1. Birkaç build yayınladıktan sonra `…/versions` → `latest.version` değerine bakın: veritabanına göre doğru cevap budur.
+2. `GET /api/v1/{domain}/components/workflows/{key}` ile cache'in **şu an** ne döndüğüne bakın.
+3. İkisi farklıysa (ya da bir artifact yazımı için eşleşen en yüksek yayınlanmış sürümden farklıysa) cache bayat bir girdi tutuyordur. Yeniden çözümletin:
+
+```http
+POST /api/v1/utilities/invalidate
+Content-Type: application/json
+
+{ "domain": "contract", "flow": "sys-flows", "key": "contract-approval-workflow", "version": "1.0.0-pkg.1.0.350+contract" }
+```
+
+`version`, yayınlanmış bir **tam** sürüm olmalıdır. Çağrı bileşenin cache generation'ını artırır — cache'lenmiş her çözüm aynı anda erişilemez olur — ve yaygın yazımları saklanan sürüm listesinden yeniden ısıtır. Publish ve `set-default` generation'ı aynı şekilde artırır.
+
+`latest.source` `default` ise ve beklediğiniz yeni sürüm `latest.version`'da değilse cache bayat değildir: pointer o sürümü henüz kapsamıyordur. Publish pointer'ı taşımaz; sürümü canlıya almak için `set-default` kullanın.
+
+:::note[Bileşen listelerinde `createdAt`]
+<sup>New</sup> v0.0.107 — `GET /api/v1/{domain}/components` ve `GET /api/v1/{domain}/components/{type}` listeleri artık yalnızca sürüm metadata'sını okur (önceden yayınlanmış her sürümün body'sini deserialize ediyordu) ve her öğenin `createdAt`'i o sürümün **publish zamanıdır** (önceden boş — `0001-01-01` — dönüyordu).
+:::
+
 ## Kapsam dışı
 
-- **"Hangi sürüm canlı?" için bir okuma yüzeyi yoktur.** Pointer'ı registry instance'ının verisinden okuyabilirsiniz; etkin varsayılanı (D) döndüren ayrı bir endpoint bu sürümde yoktur.
 - **Function varsayılan sürümleri** desteklenmez; politika yalnızca workflow'lara uygulanır.
 
 ## Örnekler

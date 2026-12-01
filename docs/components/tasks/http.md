@@ -43,6 +43,7 @@ HTTP Task, harici web servislerine HTTP istekleri göndermek için kullanılan g
 | `method` | string | Evet | - | HTTP metodu (`GET`, `POST`, `PUT`, `DELETE`, `PATCH`) |
 | `headers` | object | Hayır | null | HTTP header'ları |
 | `body` | object | Hayır | null | Request body (GET dışında) |
+| `rawBody` | string | Hayır | null | Gövde metni; JSON'a yeniden serialize edilmeden **olduğu gibi** UTF-8 olarak gönderilir ve `body`'den önce gelir. Boş string yok sayılır (`body`'ye düşülür); `GET` gövde göndermez. Schema 0.0.62 ile validate'den geçer (aşağıdaki "Gövde önceliği" bölümüne bakın) |
 | `contentType` | string | Hayır | - | Request body için `Content-Type` header'ı (örn. `application/json`, `application/xml`, `text/plain`). Farklı content-type'lar desteklenir; tanımlandığında body **byte-exact** korunur — imzalanan (signing) gövdeler için önemlidir |
 | `timeoutSeconds` | integer | Hayır | 30 | İstek timeout süresi (saniye, minimum: 1) |
 | `validateSsl` | boolean | Hayır | true | SSL sertifika doğrulaması |
@@ -60,7 +61,9 @@ HTTP Task, harici web servislerine HTTP istekleri göndermek için kullanılan g
 | - | `AddHeader(string key, string? value)` | Tekil header ekler/günceller |
 | - | `RemoveHeader(string key)` | Tekil header kaldırır |
 | `Body` | `SetBody(dynamic body)` | Request body'yi set eder |
-| `ContentType` | Read-only | Tanım dosyasında ayarlanır |
+| `RawBody` | `SetRawBody(string? raw)` | Gövdeyi olduğu gibi gönderilecek metin olarak set eder; `null` `Body`'ye geri döner |
+| `ContentType` | `SetContentType(string? contentType)` | Gövdenin media type'ını set eder; boş/`null` header'a ya da varsayılana (`application/json`) döner |
+| `Multipart` | `AddMultipartFile(...)`, `AddMultipartField(...)`, `ClearMultipart()` | `multipart/form-data` parçaları (yalnız script'ten; aşağıya bakın) |
 | `TimeoutSeconds` | Read-only | Tanım dosyasında ayarlanır |
 | `ValidateSSL` | Read-only | Tanım dosyasında ayarlanır |
 | `AcceptedStatusCodes` | Read-only | Tanım dosyasında ayarlanır |
@@ -70,6 +73,43 @@ HTTP Task, harici web servislerine HTTP istekleri göndermek için kullanılan g
 - **Credential başlıkları** `sub`, `act_sub`, `position`, `client_id`, `role` mapping'de verilmemiş ya da boşsa çağıranın isteğinden iletilir; mapping'deki dolu değer kazanır. 1024 karakteri aşan ya da kontrol karakteri içeren değerler ve morph-idm'in çözdüğü roller iletilmez.
 
 Ayrıntı: [Gözlemlenebilirlik → reserved header'lar](/docs/how-to/observability).
+:::
+
+## Gövde önceliği ve multipart/form-data
+
+<sup>New</sup> v0.0.107 — HTTP task (type `6` ve deprecated type `22`) artık `multipart/form-data` gövde gönderebilir ([#1355](https://github.com/burgan-tech/vnext/pull/1355)). `Body` / `RawBody` string olarak UTF-8 gönderildiği için bir dosyanın baytları (`0x7F` üstü her bayt yeniden kodlanır) bunlarla taşınamaz; `curl -F "file=@scan.pdf"` gibi yükleme bekleyen bir servise mapping script'i task'ın `InputHandler`'ında **multipart parçaları** ekleyerek ulaşır.
+
+Gövde şu öncelikle seçilir:
+
+1. **Multipart** — en az bir parça eklendiyse istek `multipart/form-data` olarak gönderilir (boundary'yi runtime üretir). `Body`, `RawBody`, `contentType` ve bir `Content-Type` header'ı bu durumda **yok sayılır**.
+2. **`rawBody`** — boş değilse olduğu gibi UTF-8 gönderilir.
+3. **`body`** — JSON olarak serialize edilir.
+
+`GET` her durumda gövde göndermez.
+
+| Metot | Açıklama |
+|---|---|
+| `AddMultipartFile(string name, byte[] content, string? fileName = null, string? contentType = null)` | Dosya parçası ekler; baytlar **değişmeden** gönderilir. `fileName` varsayılanı `name`, `contentType` varsayılanı `application/octet-stream`. Geçersiz bir media type script'te hemen `ArgumentException` fırlatır |
+| `AddMultipartField(string name, string? value)` | UTF-8 metin parçası ekler; `null` boş değer olarak gönderilir. Parçalar eklendikleri sırayla gider |
+| `ClearMultipart()` | Tüm parçaları siler; istek `RawBody` / `Body`'ye geri döner |
+
+```csharp
+public Task<ScriptResponse> InputHandler(WorkflowTask task, ScriptContext context)
+{
+    var http = (HttpTask)task;
+    string base64 = context.Instance.Data.document.content;   // base64 dosya içeriği
+    http.AddMultipartFile("file", Convert.FromBase64String(base64), "scan.pdf", "application/pdf");
+    http.AddMultipartField("source", "factoring");            // isteğe bağlı metin alanları, sırayla
+    return Task.FromResult(new ScriptResponse());
+}
+```
+
+- **Parçalar yalnızca çalışma zamanında vardır.** Task tanımı multipart parça tanımlayamaz; component şeması değişmedi. `x-storage` handle'ı tutan bir script baytları önce `GetFileAsync` ile okur (bkz. [Dosya Alanları](/docs/how-to/file-fields)).
+- **Baytlar task journal'a yazılmaz** (journal task referansını ve input handler yanıtını kaydeder). Baytları ayrıca `ScriptResponse`'ta döndüren bir script onları orada saklamış olur.
+- **Boyut.** Runtime script'in eklediği parçayı sınırlamaz; çağrı baytları bellekte tutar ve binding'i serialize eden her yol (Remote zarfı, JSON local invoker'lar) base64 olarak (×1,33) bir kez daha tutar. Pratikte dosya bir istek gövdesiyle geldiğinden ilk tavan Kestrel'in 10 MiB istek sınırıdır (base64 ile ≈ 7,5 MiB dosya); Remote yolda zarf ayrıca Dapr sidecar'ının `--max-body-size` sınırından geçer.
+
+:::warning[Remote http yönlendirmesinde rollout sırası]
+HTTP task'ları varsayılan olarak Local (Orchestration içinde) çalışır ve ek bir şey gerektirmez. `http`'yi Remote'a yönlendiren bir ortamda **Execution'ı Orchestration'dan önce ya da onunla birlikte** yükseltin: eski bir Execution host'u bilinmeyen `Multipart` üyesini görmez ve isteği **gövdesiz** gönderir. Bkz. [Task Invocation](/docs/configuration/task-invocation).
 :::
 
 ## Standart Yanıt

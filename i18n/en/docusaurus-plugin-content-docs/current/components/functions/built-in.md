@@ -185,14 +185,40 @@ GET /{domain}/workflows/{workflow}/instances/{instance}/functions/state
 | `transitions[].target` (v0.0.99) | `object` | Target state: `key`, `stateType`, `stateSubType`, `labels`, `subFlow` (only for a subFlow target — the process key). `$self` resolves to the listing state (scheduled: the job's source state). Unresolvable target → `{ key }` only |
 | `transitions[].view` | `object` | View info for the transition |
 | `transitions[].view.hasView` | `boolean` | Whether a view exists for this transition |
+| `transitions[].view.loadData` | `boolean` | <sup>New</sup> v0.0.107 The `loadData` declared on the transition's view binding — `false` opens the form empty. Undeclared → `true` (`false` for a parent-added shared transition); with several view entries, the **first** entry's value — see [A transition view's `loadData`](#a-transition-views-loaddata) |
 | `transitions[].schema` | `object` | Schema link for the transition (if defined) |
 | `transitions[].schema.hasSchema` | `boolean` | Whether a schema exists for this transition. <sup>New</sup> v0.0.105 Declared-only (`schema` or a non-empty `schemas`), like `hasView` — it can be `true` even when no rule-based `schemas` entry matches this caller; the schema function then answers `404` |
 | `transitions[].schema.href` | `string` | Schema function endpoint URL with transitionKey |
 | `eTag` | `string` | ETag for cache validation |
 
 :::note[ResponseShapeVersion v14 (v0.0.99)]
-v13 shipped in v0.0.98 (the `terminate: false` interaction fix); v14 in v0.0.99 (labels and targets). Each bump invalidates existing state ETags once. In v0.0.99 **`timeout.target` changed from a string to the same object as `transitions[].target`** (breaking, in place) — read `timeout.target.key`.
+v13 shipped in v0.0.98 (the `terminate: false` interaction fix); v14 in v0.0.99 (labels and targets); <sup>New</sup> v0.0.107 v15 (`transitions[].view.loadData` carries the binding's value). Each bump invalidates existing state ETags once. In v0.0.99 **`timeout.target` changed from a string to the same object as `transitions[].target`** (breaking, in place) — read `timeout.target.key`.
 :::
+
+### A transition view's `loadData`
+
+<sup>New</sup> v0.0.107 ([#1319](https://github.com/burgan-tech/vnext/pull/1319)) Each `transitions[]` entry answers `view.loadData` with the `loadData` **declared on that transition's view binding**. Before, a transition outside an active subflow always answered `true` — a form declared `loadData: false` opened pre-filled with the record's data — and a parent-added shared transition listed while a subflow runs always answered `false`.
+
+```json
+{ "name": "request-info", "view": { "href": ".../functions/view?transitionKey=request-info", "hasView": true, "loadData": false } }
+```
+
+| Binding | `hasView` | `loadData` |
+|---|---|---|
+| `loadData: false` | `true` | `false` |
+| `loadData: true` | `true` | `true` |
+| no `loadData` | `true` | `true` ¹ |
+| no view | `false` | `true` ¹ |
+| several view entries | `true` | the **first** entry's |
+| subflow's own entry (subflow active) | as the subflow answers | as the subflow answers |
+| scheduled entry (`kind: "scheduled"`) | `false` | `false` |
+
+¹ For the instance's own transitions. A shared transition the **parent** adds while a subflow is active answers `false` in both rows (`hasView` stays as shown). This per-path difference is deliberate and unchanged.
+
+- **First-entry rule:** with several view entries the state function does not evaluate their rules; it reports the **first** entry's `loadData` (as for the state's own view link). The view function picks the entry by its rules. If you need a specific value, **give every entry the same `loadData`**; otherwise a form served from a later entry can open empty (or pre-filled) against that entry's declaration.
+- **Subflow entries:** an active subflow's own entries carry the subflow runtime's answer, relayed by the parent. Deploy a subflow's domain **before (or with)** its parent's — a subflow still on an older runtime keeps answering `true`, and the parent's cache version bump does not change that.
+- `ResponseShapeVersion` moved to **v15**: a long-poller parked behind 304 gets the corrected body once (200).
+- The view function's own response does not carry `loadData`; only the state function changed.
 
 ### Interaction block publication rule
 

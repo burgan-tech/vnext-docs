@@ -32,11 +32,11 @@ Task-level errorBoundary (most specific)
 State-level errorBoundary
    ↓ (if no match, automatically check next level)
 Global-level errorBoundary
-   ↓ (if still no match)
-Default system behavior (throw exception)
+   ↓ (if still no match, or no boundary at any level)
+Unhandled failure: the hook stops, an incident is written, the instance becomes Faulted
 ```
 
-Within each level, rules are evaluated by **priority** (lower number = higher priority).
+Within each level, rules are evaluated by **priority** (lower number = higher priority). For what happens when no level declares a boundary, see [When no boundary is declared](#when-no-boundary-is-declared).
 
 ---
 
@@ -121,9 +121,46 @@ Each rule in the `onError` array defines how to handle specific errors.
 | `0` | **Abort** | Abort execution, optionally trigger error transition |
 | `1` | **Retry** | Retry the task with configured retry policy |
 | `2` | **Rollback** | Rollback to compensation state |
-| `3` | **Ignore** | Ignore error and continue to next task |
+| `3` | **Ignore** | Ignore the error and continue with the next task of the hook; writes no incident |
 | `4` | **Notify** | Send notification and optionally transition |
-| `5` | **Log** | Log only, does not affect flow |
+| `5` | **Log** | Log the error and continue with the next task of the hook (same flow as `Ignore`); writes no incident |
+
+<sup>New</sup> v0.0.107 `Ignore` and `Log` now **run the remaining tasks** of the hook (`onExecutionTasks`, `onEntries`, `onExits`) and the hook completes; before, the rest of the hook was silently skipped. A hook that relied on `Ignore` stopping the tasks after it must use `Abort` or a condition on the later tasks instead. A function or extension whose only failures were handled by `Ignore` / `Log` now **succeeds** instead of failing with `TaskExecutionFailed` ([#1312](https://github.com/burgan-tech/vnext/pull/1312)).
+
+---
+
+## When no boundary is declared
+
+<sup>New</sup> v0.0.107 When a task answers with a business failure (a non-success response) and **no `errorBoundary` is declared** on the task, its state or the workflow, the failure is **unhandled** ([#1312](https://github.com/burgan-tech/vnext/pull/1312)):
+
+- The hook **stops** at that task; the tasks after it in the same hook do not run, and same-`order` (parallel) siblings are cancelled.
+- An [incident](/docs/concepts/incidents) attributed to the task is written with `boundaryAction` **`null`** — the same outcome as a declared boundary that matched no rule.
+- The instance becomes **Faulted**; it can be re-run with [`POST …/retry`](/docs/api-reference/rest-api).
+- Inside a function or extension, the answer is the task's **own error** instead of `TaskExecutionFailed`.
+
+Automatic transitions do **not** handle such a failure: an automatic transition on the state does not make the failure "handled". Up to v0.0.106 the transition completed as if the task had succeeded, no incident was written, and the tasks after it in the same hook were silently skipped.
+
+To keep an expected failure from stopping the flow, declare a boundary on the task (or the state / workflow):
+
+**Tolerate the failure (opt-out)** — to have the transition complete as it did on v0.0.106, declare `Ignore` (`3`) or `Log` (`5`); the hook continues with its remaining tasks and no incident is written:
+
+```json
+"errorBoundary": { "onError": [ { "action": 3, "errorCodes": ["*"], "priority": 999 } ] }
+```
+
+**Route the failure to another state** — `Rollback` (`2`) or `Notify` (`4`) with a `transition`:
+
+```json
+"errorBoundary": { "onError": [ { "action": 4, "errorCodes": ["404"], "transition": "not-found" } ] }
+```
+
+| Case | Outcome |
+|---|---|
+| No boundary at any level | Hook stops, incident (`boundaryAction: null`), instance Faulted |
+| Boundary declared, no rule matches | Same: incident (`boundaryAction: null`), instance Faulted |
+| `Ignore` / `Log` matched | Hook continues with its remaining tasks, no incident |
+| `Rollback` / `Notify` + `transition` matched | The instance is routed to the target transition |
+| `Abort` matched | Execution stops; the `transition`, if given, is triggered |
 
 ---
 
