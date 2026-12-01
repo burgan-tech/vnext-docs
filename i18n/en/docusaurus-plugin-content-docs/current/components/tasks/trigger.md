@@ -23,8 +23,9 @@ The query-side members of the same family are documented on their own pages:
 - [**GetInstance Task** (Type: "19")](/docs/components/tasks/get-instance) - Full single-instance projection (metadata + data)
 
 :::info[Header forwarding and field protection — v0.0.99]
-- **`X-Request-Id`** is forwarded **fill-if-absent** by all four task types (a non-empty mapping value wins, otherwise vNext's own request id). StartTask (`11`) and SubProcessTask (`14`) apply **only** this rule.
+- **`X-Request-Id`** is forwarded **fill-if-absent** by all four task types (a non-empty mapping value wins, otherwise vNext's own request id). StartTask (`11`) and SubProcessTask (`14`) apply **only** this rule (from v0.0.107 the credential rule below also applies).
 - **DirectTriggerTask** (`12`) and **GetInstanceDataTask** (`13`) forward the caller's `sub`, `act_sub`, `position`, `client_id`, `role` where the mapping leaves them unset (mapping wins; values over 1024 characters / with control characters and morph-idm-resolved roles are not forwarded).
+- <sup>New</sup> v0.0.107 (**breaking**) All four task types present the credential headers by one rule: a key the mapping does not set is filled from the caller, a key set **blank** (`""`, whitespace, `null`) is not sent and is no longer refilled from the caller; `sub` / `act_sub` are not completed from the trace. A same-domain StartTask / SubProcessTask child is stamped `CreatedBy` = `act_sub`, `CreatedByBehalfOf` = `sub`. Rule: [Authorization → Caller credential on instance calls](/docs/concepts/authorization#caller-credential-on-instance-calls).
 - **GetInstanceDataTask** reads with the caller's presented credential and applies `x-roles` / `x-masking` / `x-encryption` (`SystemRead` removed).
 :::
 

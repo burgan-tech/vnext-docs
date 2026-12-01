@@ -58,7 +58,7 @@ Kural tabanlı view seçimi, çalışma zamanı koşullarına göre farklı view
 |---------|-----|---------|----------|
 | `rule` | ScriptCode | Hayır | Koşullu değerlendirme için IConditionMapping uygulayan C# script. Yoksa varsayılan olarak kullanılır. |
 | `view` | Reference | Evet | Yüklenecek view bileşenine referans. |
-| `loadData` | boolean | Hayır | View ile birlikte instance verisi yüklensin mi. Varsayılan: false. |
+| `loadData` | boolean | Hayır | View ile birlikte instance verisi yüklensin mi. Varsayılan: false. <sup>New</sup> v0.0.107 Bir **transition** view'ında state fonksiyonu (`transitions[].view.loadData`) binding'deki değeri raporlar; tanımsızsa transition formu için `true` sayılır, `false` formu boş açar. Birden çok girdide state fonksiyonu kuralları değerlendirmez, **ilk** girdinin `loadData`'sını raporlar — tüm girdilere aynı `loadData`'yı verin. Bkz. [Workflow](/docs/components/workflow) → "Transition view binding'i". |
 | `extensions` | string[] | Hayır | Bu view seçildiğinde çalıştırılacak extension listesi. |
 
 ### Rule (ScriptCode) Özellikleri

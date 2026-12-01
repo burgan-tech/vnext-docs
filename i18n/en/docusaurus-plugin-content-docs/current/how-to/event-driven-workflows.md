@@ -20,7 +20,9 @@ Delivery infrastructure is **domain-owned**: a single generic runtime endpoint (
 
 Topics a domain authors itself (a [DaprPubSub Task](/docs/components/tasks/dapr-pubsub)'s `topic`, a domain-owned Dapr `Subscription`) are used verbatim — the runtime adds no prefix. Under Kafka they must follow `vnext.{domain}.*` (for example `vnext.my-domain.production.order-flow`) or be granted to the domain explicitly.
 
-A non-matching event returns 200 by design (no redelivery); mapping failures return 500 and are retried per resiliency policy; delivery to a non-event transition is rejected with `NotAnEventTransition`.
+**Who can call it.** <sup>New</sup> v0.0.107 — the events endpoint (and `POST .../instances/schedule` and Dapr Scheduler's `/job/{jobName}` callback) is a delivery target, not a public API ([#1320](https://github.com/burgan-tech/vnext/pull/1320), security fix). It accepts only the domain's own Dapr sidecar: exactly one `dapr-api-token` header equal to the app API token read from the file named by `Workflow:RuntimeCaller:AppApiTokenFile`, and no `dapr-caller-app-id` header. `Dapr:LocalDelivery:Mode` is `Off`, `LogOnly` (default: served and logged as EventId 40996) or `Enforce` (empty-body `403`, which Dapr retries). A hand-made `curl` must send `-H "dapr-api-token: $(cat <token file>)"`. See the [Helm Chart](/docs/deployment/helm-chart) page for the sidecar token setup and the `LogOnly` → `Enforce` rollout.
+
+A non-matching event returns `200 {"status":"SUCCESS"}` by design (no redelivery); a permanently unprocessable delivery (unknown `transitionKey`, a non-event transition, missing event definition, non-JSON body) returns `200 {"status":"DROP","reason":"<error code>"}` — since v0.0.107 `reason` carries only the error code (for example `NotAnEventTransition`); the full message is in the `EventDeliveryDropped` log (EventId 40994). Mapping failures return 500 and are retried per resiliency policy.
 
 > 🚧 Full English translation is pending. See the [Turkish page](/docs/how-to/event-driven-workflows) for the complete contract, correlation rules, Dapr Subscription examples, runtime behavior table, and testing guide.
 

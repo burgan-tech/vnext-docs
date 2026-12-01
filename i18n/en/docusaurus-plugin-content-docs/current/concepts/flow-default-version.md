@@ -7,7 +7,7 @@ description: Publishing a flow version does not make it the default — the sys-
 
 # Flow Default Version (Publish ≠ Activate)
 
-Since v0.0.102, **publishing** a flow version makes it **reachable**, but it does not make it the **default**. A flow's default version is decided by a **pointer** kept in the `sys-version-registry` system flow: every start that names no version, asks for `latest`, or asks for a partial version (`2`, `2.1`) resolves against that pointer. Published versions above the pointer stay **pending**; only a call that asks for them explicitly reaches them.
+Since v0.0.102, **publishing** a flow version makes it **reachable**, but it does not make it the **default**. A flow's default version is decided by a **pointer** kept in the `sys-version-registry` system flow: every start that names no version, asks for `latest`, or asks for a partial version (`2`, `2.1`) resolves against that pointer. Published versions above the pointer stay **pending**; only a call that asks for them explicitly reaches them. **Publishing never moves the pointer:** with a pointer set, a newly published version waits until `set-default` moves the pointer to it (or, under a partial pointer, until it falls on the pointer's line and advances D by itself).
 
 The policy is **opt-in per flow**: a flow with no registry entry behaves exactly as before (the newest published version). Domain teams that want a release strategy write the pointer; nothing changes for anyone else.
 
@@ -189,9 +189,86 @@ Since v0.0.102 the instance list, the single GET and the `GetInstances` / `GetIn
 - Cache resolution span: `vnext.flow.version.pointer`, `vnext.flow.version.source` (`automatic` / `explicit` / `default` / `ceiling`).
 - Logs: 20500 resolved by policy, 20501 invalid default, 20502 registry read failed, 20503 registry invalidated, 20504 invalidation failed.
 
+## Which version does a new instance start on?
+
+<sup>New</sup> v0.0.107 — A new instance is pinned for life to the full version its request resolved to, so a wrong resolution matters long after the request. When new instances start on an unexpected version after a publish, three calls tell you why without database access ([#1316](https://github.com/burgan-tech/vnext/pull/1316)):
+
+| Call | Answers |
+|---|---|
+| `GET /api/v1/{domain}/components/{type}/{key}/versions` | From the database: the published versions, the pointer, and what a request with no version **should** resolve to (`latest`) |
+| `GET /api/v1/{domain}/components/{type}/{key}` | Through the cache: what a request with no version resolves to **now** — the version new instances start on |
+| `GET /api/v1/{domain}/components/{type}/{key}/{version}` | The same for a spelling (`1.0.0`, `1.0`, `1`); a full version returns exactly that version |
+
+`{type}` is the URL token: `workflows`, `tasks`, `functions`, `views`, `extensions`, `schemas`, `mappings`, `agents`.
+
+### The version list
+
+```http
+GET /api/v1/contract/components/workflows/contract-approval-workflow/versions?page=1&pageSize=20
+```
+
+```json
+{
+  "type": "workflows",
+  "componentTypeKey": "sys-flows",
+  "domain": "contract",
+  "key": "contract-approval-workflow",
+  "totalVersions": 190,
+  "latest": { "version": "1.0.0-pkg.1.0.350+contract", "outcome": "resolved", "source": "automatic" },
+  "items": [
+    { "version": "1.0.0-pkg.1.0.350+contract", "publishedAt": "2026-11-09T09:28:04Z", "latestRow": true },
+    { "version": "1.0.0-pkg.1.0.349+contract", "publishedAt": "2026-11-08T14:02:11Z", "latestRow": false }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "hasNext": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `totalVersions` | Number of published versions; counts the same versions as `items` (one entry per version) |
+| `defaultVersion` | The `sys-version-registry` pointer. Workflows only; **omitted** when no pointer is set (Automatic), as the API omits every null field |
+| `latest.version` | What a request with no version resolves to according to the database — the answer the cache has to give once its entries expire |
+| `latest.outcome` | `resolved`, `notFound` or `pointerInvalid` (a well-formed pointer that matches no published version, which a versionless start refuses with `409` `Instance:100052`) |
+| `latest.source` | `automatic` (no pointer, the highest published version) or `default` (the pointer decided) |
+| `items[]` | Newest publish first: `version`, `publishedAt`, `latestRow`. No body |
+| `items[].latestRow` | The row the store flags latest — the **highest** version written so far, which is the definition the instance API shows for the component. Publishing an older build after a higher one leaves the flag on the higher one, so `latestRow` is not always the last publish |
+| `page` / `pageSize` / `hasNext` | Paging; `pageSize` defaults to 20 and is clamped to 100 (the response echoes the size used) |
+
+Error responses — the same answers a start would get:
+
+| HTTP | Code | When |
+|---|---|---|
+| `404` | — | The component has no published version |
+| `409` | `Instance:100052` | The stored pointer is malformed |
+| `503` | `Instance:100053` | The registry cannot be read (transient) |
+
+The endpoint has the same exposure as the other component discovery reads (hidden from Swagger, behind the gateway like them); it returns version metadata and the pointer only, never a component body or instance data.
+
+### Compare and re-resolve
+
+1. After publishing a few builds, read `…/versions` → `latest.version`: that is the right answer according to the database.
+2. Read what the cache returns **now** with `GET /api/v1/{domain}/components/workflows/{key}`.
+3. If they differ (or the cached answer differs from the highest matching published version for an artifact spelling), the cache holds a stale entry. Force re-resolution:
+
+```http
+POST /api/v1/utilities/invalidate
+Content-Type: application/json
+
+{ "domain": "contract", "flow": "sys-flows", "key": "contract-approval-workflow", "version": "1.0.0-pkg.1.0.350+contract" }
+```
+
+`version` must be a published **full** version. The call bumps the component's cache generation — every cached resolution becomes unreachable at once — and re-warms the common spellings from the stored version list. A publish and a `set-default` bump the generation the same way.
+
+If `latest.source` is `default` and the new version you expect is not `latest.version`, the cache is not stale: the pointer does not cover that version yet. Publishing does not move the pointer; use `set-default` to take the version live.
+
+:::note[`createdAt` in component lists]
+<sup>New</sup> v0.0.107 — The `GET /api/v1/{domain}/components` and `GET /api/v1/{domain}/components/{type}` lists now read version metadata only (they used to deserialize the body of every published version), and each item's `createdAt` is the time that version was **published** (it used to be empty — `0001-01-01`).
+:::
+
 ## Out of scope
 
-- **There is no read surface for "which version is live".** You can read the pointer from the registry instance's data; there is no endpoint that returns the effective default (D) in this release.
 - **Function default versions** are not supported; the policy applies to workflows only.
 
 ## Examples

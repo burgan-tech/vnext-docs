@@ -26,6 +26,8 @@ Sorumluluk ayrımı nettir:
 - **vNext runtime** tek bir generic HTTP endpoint sunar ve mapping script'inizi çalıştırır. Hiçbir topic'e abone olmaz, topic'leri bilmez.
 - **Domain servisi** tüm teslimat altyapısının sahibidir: topic'ler, Dapr Subscription YAML dosyaları, pub/sub component'i ve producer'lar.
 
+Endpoint'i yalnızca domain'in kendi Dapr sidecar'ı çağırabilir; herhangi bir HTTP istemcisine açık değildir (bkz. [Kim çağırabilir](#kim-çağırabilir-domainin-kendi-dapr-sidecarı)).
+
 Sonuç: yeni bir event devreye almak **runtime değişikliği ya da vNext deploy'u gerektirmez**. Bir YAML dosyası ekleyip Dapr sidecar'ını yeniden başlatırsınız.
 
 ## Event tanımlama
@@ -157,6 +159,30 @@ POST /api/v1/{domain}/workflows/{workflow}/instances/events
 
 Body, ham event payload'ıdır. CloudEvent zarfları otomatik açılır.
 
+### Kim çağırabilir: domain'in kendi Dapr sidecar'ı
+
+<sup>New</sup> v0.0.107 — Bu endpoint public bir API değil, bir **teslimat hedefidir** ([#1320](https://github.com/burgan-tech/vnext/pull/1320), güvenlik düzeltmesi). İsteği yalnızca runtime'ın **kendi Dapr sidecar'ından** geliyorsa kabul eder:
+
+- değeri yapılandırılmış app API token'ına eşit **tam bir** `dapr-api-token` header'ı (sabit zamanlı karşılaştırılır), **ve**
+- **hiç** `dapr-caller-app-id` header'ı yok. Dapr bu header'ı *başka* bir app'ten gelen service invocation çağrılarına ekler; kendi sidecar'ınızdan gelen pub/sub, binding ve job teslimatları bunu taşımaz.
+
+Bunun dışındaki her istek (`Enforce` modunda) **boş gövdeli `403`** alır. `404` değil: Dapr pub/sub `404`'te mesajı kalıcı olarak düşürür, diğer her status'ta yeniden dener; böylece yanlış yapılandırma (eksik annotation, uyuşmayan token) yüzünden kurala takılan kendi sidecar teslimatınız kaybolmaz, yeniden denenebilir kalır. Aynı kural `POST .../instances/schedule` endpoint'ini ve Dapr Scheduler'ın `/job/{jobName}` callback'ini de korur. `dapr-api-token` header'ı routing'den hemen sonra, controller'lar ve Dapr job handler'ları çalışmadan **önce** istekten silinir; script'lere, instance verisine ve loglara ulaşmaz.
+
+| Ayar | Anlamı |
+|---|---|
+| `Dapr:LocalDelivery:Mode` | `Off`, `LogOnly` (**varsayılan**: kurala uymayan istek yine işlenir ve EventId **40996** "reddedilirdi" olarak loglanır) veya `Enforce` (kurala uymayan istek `403` alır; Dapr yeniden dener). |
+| `Workflow:RuntimeCaller:AppApiTokenFile` | Sidecar'ın sunduğu token'ı tutan, mount edilmiş dosyanın yolu. Token **yalnızca** bu dosyadan okunur: açılışta bir kez okunur, trim'lenir, yeniden yüklenmez. Token için env veya konfigürasyon değeri yoktur (flow script'leri ikisini de okuyabilir); uygulama `APP_API_TOKEN`'ı okumaz. Yol set edilmiş ama dosya yok, okunamıyor ya da boşsa açılış başarısız olur. Orchestration host'unda token dosyası ayrıca `Scripting:Sandbox:Enabled=true` ister (aksi halde açılış başarısız olur). |
+
+Yol set edilmemişken:
+
+- `LogOnly` açılışta **bir kez** EventId **40998** (Information) loglar, istek başına log üretmez.
+- `Enforce` açılışı başarısız kılar (options validation) — her teslimatı reddederken sağlıklı görünen bir pod oluşmasın diye.
+- Çalışan bir host konfigürasyon reload'u ile bu duruma düşerse korunan her istek reddedilir ve EventId **40997** (Error) loglanır.
+
+**Sidecar'ın kendi API'si sınırın içindedir.** Runtime'ın kendi sidecar'ı üzerinden yapılan bir çağrı (`POST <sidecar>/v1.0/invoke/<kendi-app-id>/method/...`) uygulamaya token'la ve `dapr-caller-app-id` olmadan ulaşır, yani korumadan geçer. Kubernetes'te sidecar API'si varsayılan olarak loopback'te (`[::1],127.0.0.1`) dinler; bu çağrıyı yalnızca pod içindeki process'ler yapabilir. Lokal `etc/docker` kurulumunda sidecar portları host'a açıldığı için geliştirici makinesinde `localhost`'a ulaşabilen her şey güvenilir sayılır.
+
+Kapsam: bu fazda yalnızca **orchestration host**. Execution, inbox ve outbox host'ları ve vNext'ten vNext'e internal endpoint'ler (ör. `transitions/{key}/enqueue`) sonraki fazdadır. Sidecar tarafı (`APP_API_TOKEN`, Kubernetes Secret'ı, annotation), token rotasyonu ve `LogOnly` → `Enforce` geçiş sırası için bkz. [Helm Chart → Dapr yerel teslim koruması](/docs/deployment/helm-chart).
+
 ### Dapr Subscription YAML'ları (domain'e ait)
 
 Her topic-action eşleşmesi için bir YAML. **Yönlendirme kararı** (hangi action, hangi transition) YAML'da; **veri kararı** (korelasyon, body) mapping script'indedir.
@@ -237,18 +263,36 @@ Topic'e yayın yapabilen her producer, vNext hakkında hiçbir şey bilmeden ça
 
 ## Runtime davranışları
 
+Endpoint'in yanıtı bir instance DTO'su değil, Dapr pub/sub protokol gövdesidir: Dapr yanıtın en üst seviyedeki `status` alanını (`SUCCESS`, `RETRY`, `DROP`) teslimat sinyali olarak okur.
+
+```jsonc
+{ "status": "SUCCESS" }                                // işlendi ya da bilinçli yok sayıldı
+{ "status": "DROP", "reason": "NotAnEventTransition" } // işlenemez, atıldı (reason = yalnız hata kodu)
+{ "status": "SUCCESS", "instance": { "id": "…", "key": "…", "status": "C" } }  // yalnız sync=true
+```
+
+Hiçbir zaman yeniden teslimle düzelmeyecek bir mesaj (yanlış `transitionKey`, eksik event tanımı, JSON olmayan gövde, yanlış domain'e yönlenmiş subscription) `200 DROP` ile yanıtlanır; aksi halde partition o mesajın arkasında tıkanırdı. Yalnızca gerçekten geçici hatalar 2xx olmayan yanıt döner.
+
 | Durum | Yanıt | Broker davranışı |
 | --- | --- | --- |
-| Event işlendi (start veya transition çalıştı) | 200 | Tamam |
-| Key/selector ile eşleşen aktif instance yok | 200 — loglanır, bilinçli yok sayılır | Yeniden teslim edilmez |
-| Mapping script hata fırlattı veya null döndü | 500 | Resiliency policy'ye göre tekrar denenir |
-| `transitionKey` workflow'da bulunamadı | 404 | Tekrar denenir |
-| Transition var ama `triggerType != 3` | 400 `NotAnEventTransition` | Tekrar denenir |
-| Workflow/transition'da `event` tanımı yok | 404 `EventDefinitionMissing` | Tekrar denenir |
+| Event işlendi (start veya transition çalıştı) | `200 SUCCESS` | Offset ilerler |
+| Key/selector ile eşleşen aktif instance yok | `200 SUCCESS` — loglanır, bilinçli yok sayılır | Yeniden teslim edilmez |
+| `action` ne `start` ne `transition` | `200 DROP` `InvalidEventAction` | Atılır, loglanır |
+| Gövde parse edilebilir JSON değil | `200 DROP` `InvalidEventPayload` | Atılır, loglanır |
+| Route'taki domain bu runtime'ın domain'i değil | `200 DROP` `EventDomainMismatch` | Atılır, loglanır |
+| `transitionKey` workflow'da bulunamadı | `200 DROP` `TransitionNotFound` | Atılır, loglanır |
+| `action=transition` için `transitionKey` yok | `200 DROP` `EventTransitionKeyRequired` | Atılır, loglanır |
+| Transition var ama `triggerType != 3` | `200 DROP` `NotAnEventTransition` | Atılır, loglanır |
+| Workflow/transition'da `event` tanımı yok | `200 DROP` `EventDefinitionMissing` | Atılır, loglanır |
+| Mapping script hata fırlattı veya null döndü | 500 `EventMappingFailed` / `EventMappingNullResult` | Resiliency policy'ye göre tekrar denenir |
+| Pipeline / altyapı hatası | 500 (eşzamanlılık çakışmasında 409) | Resiliency policy'ye göre tekrar denenir |
+| İstek domain'in kendi sidecar'ından gelmiyor (`Enforce`) | Boş gövdeli `403` | Tekrar denenir |
 
 Önemli noktalar:
 
+- **`DROP` gövdesindeki `reason` yalnızca hata kodudur.** <sup>New</sup> v0.0.107 — Önceden `"Code: message"` biçimindeydi; mesaj flow ve transition adlarını içerebildiği için artık yalnızca log'da durur. Her `DROP`, hata kodu ve tam mesajla birlikte **Warning** seviyesinde `EventDeliveryDropped` (EventId **40994**) olarak loglanır. `reason`'da koddan sonraki metni eşleştiren test veya araçlar EventId 40994 logunu okumalıdır. Bu log'a alarm kurun — sessizce düşen bir event, gürültülü olandan kötüdür.
 - **Eşleşme olmaması bilinçli olarak 200 döner.** Tamamlanmış bir instance'a gelen abort event'i sonsuza kadar yeniden teslim edilmemeli, buharlaşmalıdır.
+- Deterministik olarak hata fırlatan bir mapping script'i *retry* sınıfındadır; resiliency policy vazgeçene kadar yeniden teslim edilir. Subscription'a bir `maxRetries` policy'si ve `deadLetterTopic` vererek sınırlayın.
 - `sync=true` olmadan event kabul edilir ve asenkron işlenir; `sync=true` ile teslimat pipeline tamamlanana kadar bloklanır.
 - **Domain izolasyonu** her şeyden önce uygulanır: her domain yalnızca kendi şemasını sorgular. Yabancı bir domain'in event'i sizin instance'larınıza dokunamaz.
 - Selector sorguları ek olarak hedef workflow'un flow'una scope'lanır.
@@ -305,17 +349,21 @@ Domain'in kendi yazdığı topic'ler (`DaprPubSubTask.topic`, domain'e ait `Subs
 2. Her event için bir `IEventMapping` `.csx`'i yazın. Korelasyona karar verin: payload key taşıyorsa `InstanceKey`, taşımıyorsa `Selector` (fluent `InstanceQuery` + `First()/Last()`). `Body`'yi şekillendirin.
 3. Her topic-action eşleşmesi için bir Dapr Subscription YAML'ı ekleyin. Pub/sub component'inin var olduğunu doğrulayın.
 4. Producer'ları topic'e yönlendirin.
-5. Aşağıdan yukarıya test edin (sonraki bölüm).
+5. Orchestration sidecar'ının app API token'ını taşıdığını ve aynı token'ın `Workflow:RuntimeCaller:AppApiTokenFile` ile uygulamaya verildiğini doğrulayın ([Kim çağırabilir](#kim-çağırabilir-domainin-kendi-dapr-sidecarı)).
+6. Aşağıdan yukarıya test edin (sonraki bölüm).
 
 ## Test (en ucuzdan başlayarak)
 
-Alıcı taraf düz HTTP olduğundan, mapping + korelasyon + pipeline broker olmadan test edilebilir:
+Alıcı taraf düz HTTP olduğundan, mapping + korelasyon + pipeline broker olmadan test edilebilir — ancak isteğe sidecar'ın kullandığı app API token'ını eklemeniz gerekir:
 
 ```bash
 curl -X POST "http://localhost:4201/api/v1/my-domain/workflows/order-flow/instances/events?action=start" \
   -H "Content-Type: application/json" \
+  -H "dapr-api-token: $(cat <token dosyası>)" \
   -d '{"orderId":"ord-1","amount":250}'
 ```
+
+Token, `Workflow:RuntimeCaller:AppApiTokenFile`'ın gösterdiği dosyadaki değerdir (vnext reposundaki `etc/docker/run-docker.sh` stack'inde `.vnext-local/app-api-token`). `Enforce` modunda eşleşen `dapr-api-token` olmadan yapılan doğrudan çağrı boş gövdeli `403` alır; `LogOnly`'de işlenir ve EventId 40996 loglanır. Beklenen yanıt `200 {"status":"SUCCESS"}`'tir; `&sync=true` ile `instance` snapshot'ı da döner. İşlenemeyen mesajlar 4xx yerine `200 DROP` döndüğü için elle test ederken yalnızca status koduna değil `status` alanına bakın: `DROP` teslimatın atıldığını, `reason` hata kodunu gösterir.
 
 Sonra YAML yönlendirmesini gerçek yol üzerinden doğrulayın:
 

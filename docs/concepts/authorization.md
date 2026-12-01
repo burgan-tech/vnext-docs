@@ -117,7 +117,7 @@ Flow **master şeması**, şema property'lerinde **`x-roles`** keyword'ü tanım
 
 <sup>New</sup> v0.0.100 — Okuma sırası: **`x-roles` → `x-masking` → `x-encryption` (yalnız `source: runtime`) → `x-computed` (`evaluatedBy: runtime`)**. Şifreleme adımı yalnız at-rest (`source: runtime`, varsayılan) kurallarını uygular; `source: client` kuralları runtime tarafından hiç işlenmez (değer client'ın gönderdiği haliyle saklanır ve döner). Runtime computed alanlar en son, çağıranın zaten görebildiği (budanmış, maskelenmiş, şifrelenmiş) görünüm üzerinden hesaplanır; bu yüzden computed bir alan, çağıranın göremediği bir alanı açığa çıkaramaz ve kendi `x-roles` / `x-masking` kuralını almaz. Ayrıntı: [Schema Tanımı → `x-computed`](/docs/how-to/view-consept/schema-tanimi#x-computed--hesaplanan-alan).
 
-**Credential iletimi:** her dışa giden task türü, task mapping'inin boş ya da hiç vermediği `sub`, `act_sub`, `position`, `client_id`, `role` request başlıklarını iletir; mapping'deki dolu değer kazanır. 1024 karakteri aşan ya da kontrol karakteri içeren değerler iletilmez; morph-idm'in çözdüğü roller hiçbir zaman iletilmez (`role` yalnız çağıranın gönderdiği haliyle taşınır). Başka bir kimlikle okumak için credential'ı input mapping'de verin.
+**Credential iletimi:** dışa giden task'ler task mapping'inin vermediği `sub`, `act_sub`, `position`, `client_id`, `role` request başlıklarını çağırandan iletir; mapping'deki dolu değer kazanır. <sup>New</sup> v0.0.107 Instance çağıran task'lerde (`GetInstance` / `GetInstances` / `GetInstanceData`, `SubProcess` / `Start` / `DirectTrigger`) mapping'de **boş** bırakılan credential artık doldurulmaz, hedefe hiç gitmez; HTTP, SOAP, DaprService ve DaprHttpEndpoint task'leri boş değeri eskisi gibi çağırandan doldurur — bkz. [Instance çağrılarında caller credential kuralı](#caller-credential-on-instance-calls). 1024 karakteri aşan ya da kontrol karakteri içeren değerler iletilmez; morph-idm'in çözdüğü roller hiçbir zaman iletilmez (`role` yalnız çağıranın gönderdiği haliyle taşınır). Başka bir kimlikle okumak için credential'ı input mapping'de verin.
 
 > **Not:** `roles` ve `queryRoles`, transition ve state yetkilendirmesi içindir. Schema property'lerinde **field görünürlüğü** ise `x-roles` keyword'ü ile yapılır (yapı aynıdır: `role` + `grant`).
 
@@ -369,6 +369,53 @@ Her karar `AuthorizeRequest` (EventId 50030) audit logunda hedef `start:{key}` v
 Provider ne olursa olsun `transition.roles`, `availableIn[].roles`, `queryRoles` ve schema `x-roles` semantiği **değişmez** — yalnızca rol kümesinin kaynağı değişir.
 
 **İstisna: custom function çağrıları.** v0.0.88 itibarıyla `function.roles`, doğrudan bir custom function çağrısında **artık bir gate değildir** — custom function'ları yetkilendirmek middle-tier'ın sorumluluğu sayılır; vNext'in işi görünürlük (discovery yanıtları) ve `authorize` fonksiyonudur. `function.roles`, yalnızca **`authorize` fonksiyonu** tarafından değerlendirilmeye devam eder. Scope kontrolü (Domain/Flow/Instance) bundan etkilenmez — bu, yetkilendirme değil call-shape doğrulamasıdır.
+
+---
+
+## Caller credential on instance calls
+
+<sup>New</sup> v0.0.107 ([#1310](https://github.com/burgan-tech/vnext/pull/1310), **breaking**) Runtime başka bir instance'ı çağırdığında — **SubFlow start**, **`SubProcess` / `Start` / `DirectTrigger`** task'leri ve **`GetInstance` / `GetInstances` / `GetInstanceData`** task'leri — hedefe bir credential header seti sunar: `sub`, `act_sub`, `position`, `client_id`, `role`. Mapping (SubFlow input mapping'inin `Headers`'ı ya da task'in `Headers`'ı) ile çağıranın isteği header başına **tek bir kuralla** uzlaştırılır; same-domain ve cross-domain çağrılar aynı sonucu verir:
+
+| Mapping ne yaptı | Hedef ne görür |
+|---|---|
+| Anahtarı boş olmayan bir değere set etti | Mapping'in değeri |
+| Anahtarı boş bir değere set etti (`""`, whitespace, `null`) | Credential hedefe **ulaşmaz**; çağıranın değeri de **eklenmez** |
+| Anahtarı hiç set etmedi | Çağıranın değeri (üst hop'un request header'ı) |
+
+**Neden:** Flow yazarı bir credential'ı, çağıranın kimliğinin hedefe ulaşmasını engellemek için bilerek boşaltır. Boş değer bilinçli bir yetkilendirme kararıdır, "set edilmedi" anlamına gelmez; öyle okunursa yazarın kaldırdığı kimlik geri doldurulur.
+
+```csharp
+// Yalnız InputHandler gösteriliyor.
+public class StartChildWithoutCallerSub : ScriptBase, ISubFlowMapping
+{
+    // `sub` bilerek boş: child onsuz başlar, çağıranın değeri eklenmez.
+    // `role` sözlükte yok: çağıranın role değeri doldurulur.
+    public Task<ScriptResponse> InputHandler(ScriptContext context) =>
+        Task.FromResult(new ScriptResponse
+        {
+            Headers = new Dictionary<string, string?> { ["sub"] = "" }
+        });
+
+    // OutputHandler ... atlandı
+}
+```
+
+**Davranış değişiklikleri (v0.0.106 → v0.0.107):**
+
+- **Same-domain SubFlow artık çağıranın credential'ını taşır.** Önceden same-domain bir SubFlow child'ı yalnız mapping'in verdiği header'ları görüyordu (cross-domain child ise çağıranınkini alıyordu). Artık mapping'in set etmediği her anahtar çağırandan doldurulur. Sonuç: child'da `interaction.longPoll.roles` tanımlı bir state, parent caller-role provider'ın rolleri çözdüğü header'ları boşaltmadıkça **çağıranın rolleriyle** bekler — `default` provider'da `role`, [`morph-idm`](../configuration/caller-role-provider) altında ayrıca morph-idm'e giden kimlik header'ları (`sub`, `act_sub`, `position`, `client_id`). Credential'ı child'a göndermemek için input mapping'in `Headers`'ında boş değere set edin.
+- **Trigger task'lerde boş credential artık doldurulmaz.** Altı instance trigger task'inde (`SubProcess`, `Start`, `DirectTrigger`, `GetInstance`, `GetInstances`, `GetInstanceData`) `Headers` içinde boş bırakılan bir credential önceden çağırandan sessizce dolduruluyordu; artık boş kalır ve hedefe gitmez. Çağıranın değerini istiyorsanız anahtarı **hiç yazmayın**.
+- **`sub` / `act_sub` Activity baggage'dan (trace) tamamlanmaz.** Çağıranın değeri yalnız hop'un request header'larından gelir; cross-domain yolda Execution host da kendi kimliğini eklemez. Çağıranı olmayan bir hop (timer, otomatik transition) credential eklemez — böyle bir hop'ta kimlik gerekiyorsa mapping'de set edin.
+- **Same-domain çağrı, çözümlenen credential ile çalışır.** In-process bir çağrı artık ortamdaki pipeline çağıranı olarak değil, çözümlenen header setinin tarif ettiği kullanıcı olarak çalışır; SubFlow, SubProcess ve Start child'ının satırı bu setten damgalanır: **`CreatedBy` = `act_sub`**, **`CreatedByBehalfOf` = `sub`** (cross-domain child ile aynı). Child'daki `$InstanceStarter` mapping'i izler.
+- **Okunamayan SubFlow mapping `Headers`'ı start'ı fail eder.** SubFlow input mapping'inin `Headers`'ı yalnız şu biçimlerde okunur: string sözlük (`Dictionary<string, string?>`), object sözlük / `ExpandoObject` (değerler metin hâliyle) ya da JSON object (`JsonElement`). Başka her biçim — anonim nesne, script içinde tanımlı bir class, tuple, string, liste — hiçbir child başlatılmadan SubFlow start'ını fail eder (`Instance:100023`); önceden sessizce yok sayılıyordu.
+- **Trigger task header'ında string olmayan değer header setini düşürmez.** Sayı ya da `true` / `false` değer metni olarak gider; object ya da array değer boş sayılır (credential anahtarıysa çağıranın değeri de eklenmez). Önceden tek bir string olmayan değer task'in tüm header setini düşürüyordu.
+
+**Kapsam dışı:** HTTP, SOAP, DaprService ve DaprHttpEndpoint task'leri eski kuralda kalır — mapping'de boş bırakılan credential çağırandan doldurulur.
+
+**Bilinen fark:** Cross-domain bir SubFlow start'ı ortamdaki kullanıcıdan ayrıca `userId`, `given_name`, `family_name`, `act_uid` ve `consent_id` header'larını da iletir; same-domain start iletmez. Bu bilinçli olarak korunur.
+
+**Boş değerin erişimi:** Boş değer yalnız o tek çağrının header setine uygulanır. Hedefe daha sonra doğrudan ulaşan istekler kendi isteyenlerinin kimliğini taşır — örneğin parent üzerinden aktif SubFlow child'ına proxy'lenen bir transition, start mapping'inin değil isteyenin header'larını iletir.
+
+Eski davranışa dönmek için bir konfigürasyon anahtarı **yoktur**. Runtime'daki kanonik tanım: [Role Grant Authorization → Caller credential on instance calls](https://github.com/burgan-tech/vnext/blob/master/docs/domain/role-grant-authorization.md#caller-credential-on-instance-calls).
 
 ---
 

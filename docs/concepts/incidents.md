@@ -90,7 +90,7 @@ Aşağıdaki tablo `IncidentDetailDto`'nun (API yanıtı) alanlarını gösterir
 | `errorCode` | `string \| null` | Normalize edilmiş hata kodu (örn. `Task:Http:503`) |
 | `errorLayer` | `string \| null` | Hata katmanı: `Transport` / `Task` / `Pipeline` |
 | `statusCode` | `integer \| null` | HTTP durum kodu (varsa) |
-| `boundaryAction` | `string \| null` | Eşleşen error boundary aksiyonu (`Abort`, `Retry`, `Rollback`, `Notify`, `Log`, `Ignore`); hiçbir kural eşleşmediyse `null` |
+| `boundaryAction` | `string \| null` | Eşleşen error boundary aksiyonu (`Abort`, `Retry`, `Rollback`, `Notify`, `Log`, `Ignore`); hiçbir kural eşleşmediyse ya da (v0.0.107+) hiçbir seviyede boundary tanımlı değilse `null` |
 | `boundaryLevel` | `string \| null` | Eşleşen boundary seviyesi: `Task` / `State` / `Global` |
 | `traceId` | `string \| null` | Dağıtık trace ile ilişkilendirme için OpenTelemetry trace id |
 | `isResolved` | `boolean` | Incident çözüldü mü |
@@ -105,6 +105,8 @@ Brief'te `taskKey` olarak geçen alan, kaynak koddaki gerçek adıyla **`task`**
 
 Bir failure — abort veya eşleşen kuralı olmayan unhandled bir task hatası — **tek bir** incident satırı bırakır ve bu satır boundary'nin kendi verdict'idir: bir kural eşleştiyse `boundaryAction` doludur, eşleşmediyse `null` kalır.
 
+<sup>New</sup> v0.0.107 Task, state ve workflow seviyelerinin **hiçbirinde boundary tanımlı olmadan** başarısız olan bir task da aynı şekilde task'a atanmış tek bir incident yazar ve `boundaryAction` `null` olur — tanımlı olup hiçbir kuralı eşleşmeyen bir boundary gibi; instance Faulted olur. Önceden bu durumda incident yazılmıyor, transition task başarılıymış gibi tamamlanıyordu ([#1312](https://github.com/burgan-tech/vnext/pull/1312)). Ayrıntı: [Error Boundary → Boundary tanımlı değilse](/docs/how-to/error-handling).
+
 v0.0.92 öncesinde aynı failure **iki** incident yazıyordu: boundary'nin verdict'i artı ayrı bir pipeline-seviyesi satır (`errorCode: "ErrorBoundaryAbort"`, `errorLayer: "Pipeline"`, task ataması yok). Bu ikinci satır daha yeni olduğu için `incident.active` (ve state body'sinin `incident.active`'i) haline geliyor, gerçek verdict'i gizliyordu. Bu artık **yazılmıyor**: üç task adımı (OnExecute/OnEntry/OnExit) incident'ı **kendi save'inden önce** kaydeder, böylece satır ve `HasActiveIncident` bayrağı birlikte commit edilir ve pipeline'ın fault path'i fallback satırını atlar.
 
 Bir `rollback`/`notify` sonucunda, instance **Busy** iken kısa bir `hasActiveIncident=true` penceresi gözlemlenebilir — satır transition'a yönlendirilip `FinalizeTransitionStep`'te kapanana kadar. Nihai commit edilen durum değişmez; bu kabul edilmiş bir yan etkidir.
@@ -116,7 +118,16 @@ Bir `rollback`/`notify` sonucunda, instance **Busy** iken kısa bir `hasActiveIn
 - Yeniden yürütülen iş **tekrar fault** olursa yanıt `200` ile `"status": "F"` döner ve bu durum **kalıcıdır**: instance Faulted kalır ve **ikinci bir retry kabul edilir**. (v0.0.92 öncesinde ambient unit-of-work commit'i, iç `RequiresNew` scope'un yazdığı Faulted durumun üzerine yazıyordu; instance sağlıklı görünüyor ama bitmemiş ve bir daha retry edilemez hale geliyordu.)
 - Unfault (başarılı retry) **tüm açık incident'ları kapatır**, tek en yenisini değil, ve `hasActiveIncident` bayrağını yeniden hesaplar. Geçmiş satırlar kalır, yalnız çözülmüş olarak işaretlenir; böylece `incident.active` bloktan kaybolurken `history` yanıt vermeye devam eder.
 - `ignore` / `log` aksiyonları hiç incident yazmaz.
+- <sup>New</sup> v0.0.107 **İlk adımda başarısız olan transition da retry edilebilir.** Transition'ın mapping'i hata fırlattığında, ürettiği data master schema'dan geçmediğinde veya set ettiği instance key başka bir instance'ta olduğunda (`Instance:100019`) instance yine Faulted olur, ancak runtime artık o adımın **bitmemiş kaydını** saklar; `POST …/retry` bu adımı yeniden çalıştırır (`200`, instance devam eder). v0.0.106'ya kadar kayıt kalmıyor, retry `400` `Instance:100028` dönüyordu ve instance yalnız veritabanı müdahalesiyle kurtarılabiliyordu ([#1343](https://github.com/burgan-tech/vnext/pull/1343)).
+  - Yeniden çalıştırma **retry isteğinin gövdesini** kullanır; başarısız isteğin gövdesi tekrar oynatılmaz — düzeltilmiş veriyi (ör. kullanılmayan bir `key`) retry gövdesinde gönderin.
+  - Kapsanan: manuel transition'lar, shared transition'lar, `updateData` ve ayrılmış `cancel`. Kapsanmayan: otomatik, zamanlı (scheduled) ve event adımları ([vnext#1338](https://github.com/burgan-tech/vnext/issues/1338)); otomatik ve zamanlı transition zaten mapping tanımlayamaz.
+  - Yükseltmeden **önce** bu şekilde Faulted olmuş bir instance'ın başarısız adım kaydı yoktur; onun retry'ı hâlâ `400` `Instance:100028` döner — flow tanımlıyorsa ayrılmış `cancel` ile kapatın.
+- <sup>New</sup> v0.0.107 **Ayrılmış `cancel` Faulted instance'ı kapatır.** `PATCH …/instances/{instance}/transitions/{cancel key}` Faulted bir instance'ta kabul edilen **tek** transition'dır (diğer her key — `exit`, `updateData`, normal ve shared transition'lar — hâlâ `400` `Instance:100018` döner). Instance'ın incident'larını **çözer** (satırlar geçmişte çözülmüş olarak listelenmeye devam eder), başarısız adımın kaydını kapatır, instance'ı ve Faulted SubFlow child'larını iptal eder (`C`). Her zaman inline çalışır: `sync=false` ile de `200` ve nihai status döner. Ayrıntı: [Workflow → Cancel](/docs/components/workflow).
 - <sup>New</sup> v0.0.95 — **Başarısız subflow başlatma** artık parent'ı `Busy`'de bırakmaz: state değişiminden sonra çocuk başlatılamazsa (`StartSubflowJob` hatası) parent **Faulted** olur ve bir incident kaydedilir; `POST …/retry` subflow başlatmayı **yeniden dener**. Aynı sürümde, ön-rezerve edilmiş bir transition job'ının lock-conflict dışı bir hatayla düşmesi de instance'ı `JOB_EXECUTION_FAILED` nedeniyle Faulted yapar (önceden Busy'de asılı kalıyordu).
+
+### Bilinen sınır: SubFlow child'ı yüzünden Faulted olan parent
+
+Bir SubFlow child'ının **kendi** fault'u parent'ın korelasyonunu kapatır ve parent'ı Faulted yapar. Böyle bir parent'ın retry'ı ne inilecek açık bir SubFlow ne de kendi bitmemiş kaydını bulur ve `400` `Instance:100028` döner (v0.0.107 öncesinde de böyleydi). Parent'ı retry etmeyin; ayrılmış `cancel` ile kapatın ve child'ı da ayrıca iptal edin. Yalnız child'ın işinin bitmesi gerekiyorsa child'ı tek başına retry edin — child'ın tamamlanması Faulted parent'ı devam ettirmez.
 
 ### Bilinen sınır: retryCount
 
