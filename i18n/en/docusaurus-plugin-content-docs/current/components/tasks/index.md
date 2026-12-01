@@ -15,7 +15,7 @@ A workflow named `tasks` is created in each domain deployment. All tasks used wi
 
 ## Task Types
 
-The runtime executes a total of **23 task types**. `@burgan-tech/vnext-schema@0.0.59`'s `task-definition.schema.json` defines **all** of them (type `23` Python entered the schema in 0.0.59). Each is listed below with its number, name, and detail page.
+The runtime executes a total of **24 task types**. `@burgan-tech/vnext-schema@0.0.62`'s `task-definition.schema.json` defines **all** of them (type `23` Python entered the schema in 0.0.59, type `24` Mcp in 0.0.62). Each is listed below with its number, name, and detail page.
 
 | # | Task Type | Description | Detail |
 |---|---|---|---|
@@ -42,6 +42,7 @@ The runtime executes a total of **23 task types**. `@burgan-tech/vnext-schema@0.
 | 21 | **FanOutTask** | Run an inner task in parallel, once per item of a runtime-resolved collection | [Fan-Out](./fan-out) |
 | 22 | **ExternalHttpTask** — *deprecated* v0.0.94 | Runs the HTTP call directly inside the Orchestrator. Since v0.0.94 the type `6` HTTP task already runs orchestrator-local by default (`Workflow:TaskInvocation`); use `6` for new definitions | [External HTTP](./external-http) |
 | 23 | **PythonTask** — *changed in v0.0.103* | Calls a named handler in the domain's own Python runtime container over Dapr (`handler`, `input`, `timeoutSeconds`) | [Python](./python) |
+| 24 | **McpTask** — <sup>New</sup> v0.0.107 *experimental* | Calls one operation of a remote MCP server over streamable HTTP, in-process on the Orchestrator; the binding of an agent's `kind: 3` tool | [Mcp](./mcp) |
 
 > **Note:** Only these task types exist. Task types not on this list are **not supported** by the system.
 

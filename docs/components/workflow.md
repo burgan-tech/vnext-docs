@@ -290,6 +290,7 @@ Workflow tanımı içinde birçok yerde kullanılan genel referans objesidir. İ
 | `queryRoles` | array | Hayır | State seviyesi sorgu rolleri. Root `queryRoles`'u override eder. Instance bu state'teyken okuma izni bu tanımla belirlenir; <sup>New</sup> v0.0.95 itibarıyla karar gateway'in çağırdığı `authorize?queryRoles=true` ile verilir, read fonksiyonları in-process `403` üretmez (bkz. [Query Roles](#query-roles)) |
 | `alias` | array | Hayır | State için rol bazlı alternatif çoklu-dil etiketleri. Tanımlıysa State Function `state` değerini role göre maskeler |
 | `notifications` | array | Hayır | State'e bağlı bildirim tanımları. Transition pipeline tamamlandıktan sonra enqueue edilir ve durable çalışır — bkz. [State Notifications](#state-notifications) |
+| `agent` <sup>New</sup> v0.0.107 | object \| null | Koşullu | Yalnızca `stateType: 6` (AiAgent) için ve orada **zorunlu**: agent referansı, prompt, `output.path`, `decision` — bkz. [AiAgent State](./ai-agent/state) *(experimental)* |
 | `interaction` | object \| null | Hayır | State etkileşim yapılandırması (ör. `longPoll`). Long-poll'un ne zaman sonlandırılacağını deklaratif tanımlar — bkz. [State Interaction (Long Poll)](#state-interaction-long-poll) |
 
 ### `stateType` Enum Değerleri
@@ -301,6 +302,7 @@ Workflow tanımı içinde birçok yerde kullanılan genel referans objesidir. İ
 | `3` | **Final** | Bitiş state'i |
 | `4` | **SubFlow** | Alt akış çağıran state |
 | `5` | **Wizard** | Wizard (sihirbaz) state. Yalnızca bir manuel transition'a sahip olabilir |
+| `6` | **AiAgent** | <sup>New</sup> v0.0.107 *(experimental)* Girişte bir `sys-agents` bileşeni çalıştırır; agent'ın kararı state'in kuralsız otomatik transition'larından birini seçer. `agent` bloğu zorunlu; `subType` yalnızca `0` veya `5` — bkz. [AiAgent State](./ai-agent/state) |
 
 ### Wizard State ve View Davranışı
 
@@ -689,7 +691,8 @@ Kanonik adım sırası (pipeline `LifecycleOrder` değerleri), her trigger tipin
 | `labels` | array | **Evet** | Çoklu dil etiketleri (`minItems: 1`) |
 | `schema` | object \| null | Hayır | Transition schema referansı (request body validation). `schemas` tanımlıysa yok sayılır |
 | `schemas` <sup>New</sup> v0.0.105 | array \| object \| null | Hayır | Kural tabanlı schema seçimi — `view` için kural tabanlı `views` ne ise payload şeması için odur: `[{ "rule"?, "schema" }]` veya `{ "schemas": [...] }`. İlk eşleşen `rule` kazanır; `schema`'yı ezer; eşleşme yoksa `400` `Transition:100025`. Otomatik ve zamanlanmış transition'larda tanımlanamaz — bkz. [Kural tabanlı schema seçimi (`schemas`)](#kural-tabanlı-schema-seçimi-schemas) |
-| `rule` | object \| null | **Koşullu** | Kural betiği. `triggerType: 1` (auto) ise **zorunlu** (triggerKind 10 hariç) |
+| `description` <sup>New</sup> v0.0.107 | string | Hayır | Transition'ın **ne zaman** geçerli olduğunu anlatan serbest metin. AiAgent state'inde modelin aday için gördüğü metindir; hiçbir zaman kural olarak değerlendirilmez — bkz. [AiAgent State → Adaylar](./ai-agent/state#adaylar-ve-karar) |
+| `rule` | object \| null | **Koşullu** | Kural betiği. `triggerType: 1` (auto) ise **zorunlu** (triggerKind 10 hariç). <sup>New</sup> v0.0.107 AiAgent state'inde (`stateType: 6`) kuralsız otomatik transition geçerlidir: kararını agent verir |
 | `timer` | object \| null | **Koşullu** | Timer betiği (`ITimerMapping`). `triggerType: 2` (scheduled) ise **zorunlu**. Schedule transition'ın nasıl timer ürettiği için bkz. [Timer mapping](/docs/components/mappings#timer-mapping) |
 | `view` | object \| null | Hayır | Transition view tanımı. Yalnızca `triggerType: 0` (manual) için geçerli. `loadData` davranışı için bkz. [Transition view binding'i](#transition-view-bindingi) |
 | `onExecutionTasks` | array | Hayır | Transition sırasında çalıştırılacak task listesi |
