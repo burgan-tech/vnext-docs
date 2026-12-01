@@ -32,11 +32,11 @@ Task-level errorBoundary (en spesifik)
 State-level errorBoundary
    ↓ (eşleşme yoksa, otomatik olarak sonraki seviyeyi kontrol et)
 Global-level errorBoundary
-   ↓ (hala eşleşme yoksa)
-Default sistem davranışı (exception throw)
+   ↓ (hala eşleşme yoksa ya da hiçbir seviyede boundary yoksa)
+Unhandled hata: hook durur, incident yazılır, instance Faulted olur
 ```
 
-Her seviyede, kurallar **priority** değerine göre değerlendirilir (düşük sayı = yüksek öncelik).
+Her seviyede, kurallar **priority** değerine göre değerlendirilir (düşük sayı = yüksek öncelik). Hiçbir seviyede boundary tanımlı değilse ne olduğu için bkz. [Boundary tanımlı değilse](#boundary-tanımlı-değilse).
 
 ---
 
@@ -129,9 +129,46 @@ v0.0.94 öncesinde Execution servisine devredilen (Remote) bir task'ın hatası 
 | `0` | **Abort** | Yürütmeyi durdur, isteğe bağlı olarak error transition tetikle |
 | `1` | **Retry** | Yapılandırılmış retry policy ile task'ı yeniden dene |
 | `2` | **Rollback** | Compensation state'e geri al |
-| `3` | **Ignore** | Hatayı yoksay ve sonraki task'a devam et |
+| `3` | **Ignore** | Hatayı yoksay ve hook'taki sonraki task'a devam et; incident yazmaz |
 | `4` | **Notify** | Bildirim gönder ve isteğe bağlı olarak transition yap |
-| `5` | **Log** | Sadece logla, akışı etkilemez |
+| `5` | **Log** | Hatayı logla ve hook'taki sonraki task'a devam et (`Ignore` ile aynı akış); incident yazmaz |
+
+<sup>New</sup> v0.0.107 `Ignore` ve `Log` artık hook'un (`onExecutionTasks`, `onEntries`, `onExits`) **kalan task'larını çalıştırır** ve hook tamamlanır; önceden hook'un geri kalanı sessizce atlanıyordu. Sonraki task'ların durmasına güvenen bir hook `Abort` veya sonraki task'larda bir koşul kullanmalıdır. Tek başarısızlıkları `Ignore` / `Log` ile geçilen bir function veya extension da artık `TaskExecutionFailed` ile düşmek yerine **başarılı** döner ([#1312](https://github.com/burgan-tech/vnext/pull/1312)).
+
+---
+
+## Boundary tanımlı değilse
+
+<sup>New</sup> v0.0.107 Bir task iş hatası döndürdüğünde (başarısız yanıt) task'ta, state'inde ve workflow'da **hiç `errorBoundary` tanımlı değilse** hata **unhandled** sayılır ([#1312](https://github.com/burgan-tech/vnext/pull/1312)):
+
+- Hook o task'ta **durur**; aynı hook'taki sonraki task'lar çalışmaz, aynı `order`'daki (paralel) kardeş task'lar iptal edilir.
+- Task'a atanmış bir [incident](/docs/concepts/incidents) yazılır; `boundaryAction` **`null`** olur — tanımlı olup hiçbir kuralı eşleşmeyen bir boundary ile aynı sonuç.
+- Instance **Faulted** olur; [`POST …/retry`](/docs/api-reference/rest-api) ile yeniden çalıştırılabilir.
+- Function veya extension içinde ise yanıt `TaskExecutionFailed` yerine task'ın **kendi hatasını** döner.
+
+Otomatik transition'lar böyle bir hatayı **ele almaz**: state'te otomatik transition tanımlı olması hatanın "handle edildiği" anlamına gelmez. v0.0.106'ya kadar transition, task başarılıymış gibi tamamlanıyor, incident yazılmıyor ve aynı hook'taki sonraki task'lar sessizce atlanıyordu.
+
+Beklenen bir hatanın akışı durdurmaması için task'a (veya state'e / workflow'a) açıkça boundary tanımlayın:
+
+**Hatayı tolere et (opt-out)** — transition'ın v0.0.106'daki gibi tamamlanmasını istiyorsanız `Ignore` (`3`) veya `Log` (`5`) tanımlayın; hook kalan task'larla devam eder, incident yazılmaz:
+
+```json
+"errorBoundary": { "onError": [ { "action": 3, "errorCodes": ["*"], "priority": 999 } ] }
+```
+
+**Hatayı başka bir state'e yönlendir** — `Rollback` (`2`) veya `Notify` (`4`) ile birlikte `transition`:
+
+```json
+"errorBoundary": { "onError": [ { "action": 4, "errorCodes": ["404"], "transition": "not-found" } ] }
+```
+
+| Durum | Sonuç |
+|---|---|
+| Hiçbir seviyede boundary yok | Hook durur, incident (`boundaryAction: null`), instance Faulted |
+| Boundary var, hiçbir kural eşleşmiyor | Aynı: incident (`boundaryAction: null`), instance Faulted |
+| `Ignore` / `Log` eşleşti | Hook kalan task'larla devam eder, incident yazılmaz |
+| `Rollback` / `Notify` + `transition` eşleşti | Instance hedef transition'a yönlendirilir |
+| `Abort` eşleşti | Yürütme durur; `transition` verilmişse o transition tetiklenir |
 
 ---
 

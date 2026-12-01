@@ -322,6 +322,33 @@ Kurallar:
 - `413 Payload Too Large` → gövde host sınırını aştı (varsayılan 10 MiB ≈ 7,5 MiB base64 dosya)
 - `503 Service Unavailable` → <sup>New</sup> v0.0.100 blob deposu ulaşılamıyor (`Instance:100047`) veya dosya taşıyan gövde için master schema yüklenemiyor (`Instance:100050`); instance oluşturulmaz. <sup>New</sup> v0.0.102 sürüm registry'si okunamıyor (`Instance:100053`, geçici)
 
+:::note[Master schema ön doğrulaması — `400 App:900002`]
+<sup>New</sup> v0.0.107 Start ve manuel transition istekleri kabul edilmeden önce **iki şemaya** karşı doğrulanır: önce transition'ın kendi şeması, ardından (state-machine politika denetiminden sonra) flow'un **master schema**'sı — gövdenin en son instance verisine bellekte merge edilmiş haline uygulanır. Master schema'nın reddettiği bir gövde (ör. `additionalProperties: false` olan bir master schema'nın izin vermediği alan) hemen `400` `App:900002` ile döner; yanıt şekli transition şemasının reddiyle **aynıdır**:
+
+```jsonc
+{
+  "error": {
+    "prefix": "validation",
+    "code": "App:900002",
+    "message": "JSON schema validation failed",
+    "validationErrors": [
+      { "message": "All values fail against the false schema", "members": ["actor"] }
+    ]
+  }
+}
+```
+
+Bu şekilde reddedilen istek için instance Busy yapılmaz, hiçbir şey yazılmaz; **async (`sync=false`) istek kuyruğa hiç girmez**. Önceden böyle bir istek `200` / `202` ile kabul ediliyor, sonra pipeline içinde düşüp instance'ı Faulted yapıyordu.
+
+Ön doğrulama yapılmayan (yalnızca veri yazımında doğrulanan) durumlar: `mapping` tanımlı transition'lar, aktif bir SubFlow'a iletilen istekler, otomatik / zamanlı / event adımları, master schema'sı olmayan flow'lar, `x-encryption` path'i olan master schema'lar ve `x-storage` dosya düğümü taşıyan gövdeler. Veri yazımı her data versiyonunu yine doğrular.
+
+Eski davranışa dönmek için `WorkflowExecution:InstanceDataWrite:IntakeMasterSchemaPreview` (varsayılan `true`) `false` yapılır; master schema bu durumda yalnız veri yazımında denetlenir.
+:::
+
+:::note[Start mapping'i başarısız olan start geride instance bırakmaz]
+<sup>New</sup> v0.0.107 Start transition'ının mapping'i başarısız olduğunda yanıt değişmedi (`400` `Execution:200002`), ancak instance oluşturma artık **geri alınır**: instance satırı, data versiyonu ve oluşturma event'i yazılmaz; aynı `key` (veya `sub/instances/start`'ta ön atanmış id) **tekrar kullanılabilir**. Önceden instance verisiz olarak commit ediliyordu ve aynı key ile tekrar deneme o boş instance'ı dönüyordu ([#1332](https://github.com/burgan-tech/vnext/pull/1332)). Önceki sürümlerden kalan bu tür instance'lar silinmez. Start transition'ın kendi adımlarından biri başarısız olursa commit edilmiş instance eskisi gibi kalır (Faulted).
+:::
+
 > **Not:** Workflow tanımında [`output` mapping](/docs/components/workflow#output-mapping) varsa ve istek `sync=true` ise, yanıt standart `StartInstanceOutput` zarfı yerine **doğrudan output script'in ürettiği gövde** olur (script'in status code + header'ları ile). Subflow instance'ları bu davranışın dışındadır.
 
 ### PATCH `/api/v1/{domain}/workflows/{workflow}/instances/{instance}/transitions/{transitionKey}`
@@ -346,6 +373,8 @@ Gövde serbest (free-form) JSON da olabilir — bkz. yukarıdaki *Serbest payloa
 - `202 Accepted` → etkin mod asenkron (`sync=false` varsayılan veya `executionType: "A"`): iş, durable arkaplan işlemesi için kuyruğa alındı
 - `400 Bad Request`, `403 Forbidden` (yetki yok), `404 Not Found`, `409 Conflict`, `503 Service Unavailable`
 - <sup>New</sup> v0.0.100 Dosya alanları için `400` (`Instance:100048`), `503` (`Instance:100047` / `Instance:100050`) — bkz. [Hata kodları](#instance-hata-kodları-v00100).
+- <sup>New</sup> v0.0.107 Gövde transition şemasından geçse de flow'un master schema'sını ihlal ediyorsa → `400` `App:900002` (aynı yanıt şekli; async istek kuyruğa alınmaz) — bkz. yukarıdaki *Master schema ön doğrulaması* notu.
+- <sup>New</sup> v0.0.107 Faulted bir instance'ta yalnız ayrılmış `cancel` kabul edilir (inline çalışır, `200` ve `status: "C"`); diğer her key `400` `Instance:100018` döner — bkz. [Instance Incidents → Retry semantiği](/docs/concepts/incidents).
 - <sup>New</sup> v0.0.105 Transition kural tabanlı `schemas` bildiriyor ve hiçbir entry eşleşmedi → `400` `Transition:100025` (instance state'ini korur, fault edilmez; `schema` / `schemas` bildirmeyen transition kabul edilmeye devam eder). Bir `schemas` kuralı `context.Caller` ile çağıran rollerini okurken rol sağlayıcı cevap veremezse → `503` `Authorization:110006` (yeniden denenebilir) — bkz. [Hata kodları (v0.0.105)](#hata-kodları-v00105).
 
 > **Not (aktif SubFlow):** <sup>New</sup> v0.0.100 Instance'ın aktif bir SubFlow'u varsa transition parent'ta kuyruğa alınmaz, değiştirilmeden en derin aktif child'a (leaf) iletilir; yanıt parent'ın id'sini ve child'ın status'ünü taşır. Leaf'in reddi (`400`/`403`/`409`) artık senkron döner. Child tamamlanmış ya da henüz oluşmamışsa parent `409` `InstanceBusy` döner — yeniden deneyin. Ayrıntı: [Workflow → SubFlow State](/docs/components/workflow).
@@ -383,6 +412,28 @@ Faulted instance'ı **yeniden çalıştırır**.
 
 > **Not:** Yeniden yürütülen iş **tekrar fault** olursa yanıt yine `200` ile `"status": "F"` döner ve bu durum **kalıcıdır** — instance Faulted kalır ve **ikinci bir retry kabul edilir**. Başarılı bir retry (unfault) instance'ın **tüm** açık incident'larını kapatır ve `hasActiveIncident` bayrağını yeniden hesaplar. Ayrıntı: [Instance Incidents](/docs/concepts/incidents).
 
+<sup>New</sup> v0.0.107 Retry, **ilk adımında** başarısız olan bir transition'ı da yeniden çalıştırır ([#1343](https://github.com/burgan-tech/vnext/pull/1343)):
+
+- transition'ın **mapping**'i hata fırlattı,
+- ürettiği data **master schema**'dan geçmedi,
+- set ettiği instance **key**'i başka bir instance'ta (`Instance:100019`).
+
+Bu durumlarda instance yine Faulted olur ama adımın bitmemiş kaydı saklanır; retry `200` döner ve instance devam eder. v0.0.106'ya kadar retry `400` `Instance:100028` dönüyordu. Yeniden çalıştırma **retry isteğinin gövdesini** kullanır — başarısız isteğin gövdesi tekrar oynatılmaz:
+
+```http
+POST /api/v1/{domain}/workflows/{workflow}/instances/{instance}/retry?sync=true
+{ "key": "<kullanılmayan bir key>", "attributes": {} }
+
+200 { "id": "…", "status": "A", "retriedTransitionId": "…" }
+```
+
+- Kapsanan: manuel transition'lar, shared transition'lar, `updateData` ve ayrılmış `cancel`.
+- Kapsanmayan: otomatik, zamanlı (scheduled) ve event adımları ([vnext#1338](https://github.com/burgan-tech/vnext/issues/1338)); otomatik ve zamanlı transition zaten mapping tanımlayamaz.
+- Yükseltmeden **önce** bu şekilde Faulted olmuş instance'ın başarısız adım kaydı yoktur; retry hâlâ `400` `Instance:100028` döner — flow tanımlıyorsa ayrılmış `cancel` ile kapatın.
+- Başarısız bir `updateData` / `cancel`'ın senkron yanıtı artık `"status": "F"` der (önceden `A`).
+
+> **Bilinen sınır:** Bir SubFlow child'ının **kendi** fault'u yüzünden Faulted olan parent retry edilemez (`400` `Instance:100028`). Parent'ı ayrılmış `cancel` ile kapatın, child'ı da ayrıca iptal edin. Ayrıntı: [Instance Incidents](/docs/concepts/incidents).
+
 ### GET `/api/v1/{domain}/workflows/{workflow}/instances/{instance}`
 
 Instance metadata + data döner (extension dahil).
@@ -405,6 +456,12 @@ Instance metadata + data döner (extension dahil).
 - `extensions` — extension key listesi
 - `page` (1-1000), `pageSize` (1-100), `sort`, `orderBy`, `version`
 
+<sup>New</sup> v0.0.107 Filtre davranışı ([#1314](https://github.com/burgan-tech/vnext/pull/1314)):
+
+- `id` filtresi artık **uuid** olarak eşleşir; `eq`, `ne`, `in`, `nin` ve `isnull` kabul edilir. Önceden `id` ile filtreleme `500` dönüyordu.
+- Doğrulamadan geçen ama derlenemeyen bir filtre — Guid olmayan bir `id` değeri, `id` üzerinde aralık veya metin eşleştirme operatörü, `createdAt eq "notadate"` gibi — artık `500` yerine `400` `Validation:900011` döner; `GetInstances` task'ı da `statusCode` `400` kaydeder.
+- Başarısız bir liste extension'ı artık `500` yerine **kendi** status ve hata koduyla döner.
+
 <sup>New</sup> v0.0.102 Flow `attributes.rowSecurity` tanımlıyorsa sonuç (sayfalar, `groupBy` ve aggregation'lar dahil) yalnızca çağıranın eşleşen kurallarının açtığı satırları kapsar; tanımlıysa deny-by-default'tur. Flow tanımı aranamadıysa liste boş sayfa yerine arama hatasını döner (`Instance:100051` / `Instance:100052` / `Instance:100053`). Bkz. [Satır Güvenliği](/docs/concepts/row-security).
 
 ### GET `/api/v1/{domain}/workflows/{workflow}/instances/{instance}/transitions`
@@ -421,6 +478,12 @@ Instance'ın **transition history**'sini döner. Her transition kaydı, geçişi
 | `stage` | string \| null | Çağıranın set ettiği stage değeri |
 
 > **Not:** `effectiveState*` ve `stage` alanları transition **tamamlanma anında** snapshot'lanır. Başarısız/tamamlanmamış transition'larda ve v0.0.68 öncesi tarihsel kayıtlarda `null` döner (backfill yapılmaz).
+
+:::note[Kayıtlı gövde ve header'ların filtrelenmesi]
+<sup>New</sup> v0.0.107 Her satırın kayıtlı istek **gövdesi** (`body`), instance GET, liste ve data fonksiyonunda olduğu gibi, **çağırana göre** flow'un master schema'sındaki alan kurallarından geçirilir: çağıranın göremeyeceği `x-roles` alanları çıkarılır, `x-masking` alanları maskelenir, `x-encryption` alanları muaf olmayan çağıranlar için maskelenir. Plan kurulamazsa (workflow tanımı veya master schema okunamazsa) `body` **`null`** döner, satır yine döner. Yalnız master schema'nın **tanımladığı** alanlar korunur: şemanın tanımlamadığı bir gövde alanı ve master schema'sı ya da kuralı olmayan bir flow'un gövdeleri kaydedildiği gibi döner. SubFlow child'ının start satırı child'ın master schema'sıyla filtrelenir. Önceden her kayıtlı gövde filtresiz dönüyordu.
+
+`Workflow:HeaderExposure:Deny` ile listelenen header'lar transition kaydına **hiç yazılmaz** ve history yanıtından da (eski satırlarda okuma sırasında) çıkarılır. Liste varsayılan olarak boştur; yapılandırma için bkz. [Workflow Execution Yapılandırması](/docs/configuration/workflow-execution). `createdBy` / `createdByBehalfOf` kaydedildiği gibi döner.
+:::
 
 ### GET `/api/v1/{domain}/workflows/{workflow}/instances/{instance}/incidents` <sup>New</sup>
 

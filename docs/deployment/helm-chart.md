@@ -297,6 +297,70 @@ Yapılandırma ayrıntısı: [Python Runtime Yapılandırması](/docs/configurat
 
 ---
 
+## Dapr yerel teslim koruması (app API token)
+
+<sup>New</sup> v0.0.107 — Orchestration host'unun Dapr tarafından tetiklenen endpoint'leri (`POST .../instances/events`, `POST .../instances/schedule`, Dapr Scheduler'ın `/job/{jobName}` callback'i) yalnızca domain'in **kendi sidecar'ından** gelen teslimatı kabul eder: app API token'ına eşit tek bir `dapr-api-token` header'ı ve `dapr-caller-app-id` header'ı yok ([#1320](https://github.com/burgan-tech/vnext/pull/1320), güvenlik düzeltmesi). Kural, `Dapr:LocalDelivery:Mode` ayarı ve EventId'ler: [Event-Driven Workflow'lar → Kim çağırabilir](/docs/how-to/event-driven-workflows). Bu bölüm deployment tarafını anlatır.
+
+:::note[Helm chart'ta hazır value yok]
+Bu sürümde chart'ta token için hazır bir value yoktur (chart değişikliği ayrı bir PR'dadır ve henüz merge edilmedi). Aşağıdaki Secret, annotation, volume ve env'i orchestration Deployment'ına **elle** (kendi values override'larınız, post-renderer ya da kustomize ile) ekleyin.
+:::
+
+**Sidecar tarafı.** `daprd` token'ı kendi `APP_API_TOKEN` ortam değişkeninden alır. Uygulama `APP_API_TOKEN`'ı **okumaz**; token'ı yalnızca `Workflow:RuntimeCaller:AppApiTokenFile`'ın gösterdiği dosyadan okur. Kubernetes'te:
+
+- **Domain başına bir Secret**, anahtarı `token`.
+- `dapr.io/app-token-secret: <secret>` annotation'ı **yalnızca orchestration Deployment'ında**. Injector Secret'ı yalnızca `daprd` container'ına verir; execution, inbox ve outbox Deployment'larına eklenmez (bu fazda korunan host yalnızca orchestration'dır).
+- Aynı Secret orchestration **uygulama** container'ına **read-only** mount edilir ve `Workflow__RuntimeCaller__AppApiTokenFile` mount yoluna set edilir.
+- Uygulama container'ına `APP_API_TOKEN` **koymayın**.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vnext-core-app-token
+type: Opaque
+stringData:
+  token: "<rastgele, uzun bir değer>"
+---
+# orchestration Deployment'ı (yalnızca ilgili parçalar)
+spec:
+  template:
+    metadata:
+      annotations:
+        dapr.io/app-token-secret: vnext-core-app-token
+    spec:
+      containers:
+        - name: orchestration
+          env:
+            - name: Workflow__RuntimeCaller__AppApiTokenFile
+              value: /run/secrets/vnext/app-api-token/token
+            - name: Scripting__Sandbox__Enabled
+              value: "true"
+          volumeMounts:
+            - name: app-api-token
+              mountPath: /run/secrets/vnext/app-api-token
+              readOnly: true
+      volumes:
+        - name: app-api-token
+          secret:
+            secretName: vnext-core-app-token
+```
+
+- **Script sandbox koşulu.** Orchestration host'unda token dosyası `Scripting__Sandbox__Enabled=true` ister; sandbox kapalıysa açılış başarısız olur. Bilinçli istisna `Workflow__RuntimeCaller__AllowWithoutScriptSandbox=true`'dur; bu durumda her açılışta Critical log yazılır.
+- **Açılış kontrolleri.** Yol set edilmiş ama dosya yok, okunamıyor ya da boşsa açılış başarısız olur. `Workflow:RuntimeCaller` altında token/key/secret adlı başka bir giriş de açılışı durdurur.
+- **Rotasyon.** Secret'ı değiştirin, ardından orchestration Deployment'ını yeniden başlatın (`kubectl rollout restart`). Yerinde reload yoktur — dosya açılışta bir kez okunur.
+- **Sidecar API'si loopback'te kalmalı.** Runtime'ın kendi sidecar'ı üzerinden yapılan bir çağrı (`/v1.0/invoke/<kendi-app-id>/...`) token'la ve `dapr-caller-app-id` olmadan ulaştığı için korumadan geçer. Kubernetes'te sidecar API'si varsayılan olarak `[::1],127.0.0.1` üzerinde dinler, yani bu çağrıyı yalnızca pod içi yapabilir. `dapr.io/sidecar-listen-addresses`'i loopback dışı bir adrese **çevirmeyin**; mecbursanız sidecar API'sini `dapr.io/api-token-secret` ile koruyun.
+
+### Rollout sırası ve geri dönüş
+
+1. Runtime v0.0.107'yi varsayılan `Dapr:LocalDelivery:Mode=LogOnly` ile yayınlayın — davranış değişmez, kurala uymayan istekler yine işlenir ve EventId **40996** ile loglanır.
+2. Sidecar token'ını açın: Secret, `dapr.io/app-token-secret` annotation'ı, read-only mount ve `Workflow__RuntimeCaller__AppApiTokenFile` (yukarıda).
+3. EventId 40996'nın **sıfıra** indiğini izleyin. Hâlâ gelen varsa, endpoint'i token'sız çağıran bir istemci (elle `curl`, test aracı) ya da annotation'ı eksik bir Deployment vardır.
+4. `Dapr__LocalDelivery__Mode=Enforce` yapın. Artık kurala uymayan istek boş gövdeli `403` alır (Dapr yeniden dener).
+
+**Geri dönüş:** `Dapr__LocalDelivery__Mode=LogOnly`. `Enforce`, yol set edilmemişken açılışta başarısız olur; bu yüzden 2. adım tamamlanmadan `Enforce`'a geçilemez.
+
+---
+
 ## DbMigrator — Schema Migration Timeout'ları
 
 `db-migrator` Job'ı, her flow'un PostgreSQL şemasına migration uygularken `SchemaMigration` bölümünü kullanır:
@@ -330,3 +394,33 @@ Helm chart üzerinden `db-migrator.appEnvConfig` altında `SchemaMigration__Comm
 3. Host'un sabit adı: `vnext-orchestration`, `vnext-db-migrator`, `vnext-worker-inbox`, `vnext-worker-outbox`
 
 Böylece `pg_stat_activity` ve PgBouncer `SHOW CLIENTS` çıktısında bağlantının hangi host'a ait olduğu görünür (önceden `application_name` boştu). Connection string'de zaten bir `Application Name` varsa o kazanır; string'in geri kalanı **değiştirilmez**. Pool boyutu bilinçli olarak runtime'a eklenmedi — production'da hostlar PgBouncer üzerinden bağlanır ve sunucu tarafı bağlantı limiti PgBouncer'dadır; pool ayarlarını connection string'de / deployment'ta tutmaya devam edin.
+
+## Host başına bağlantı rolü (`ConnectionStrings:Inbox` / `Outbox` / `Migrator`)
+
+<sup>New</sup> v0.0.107 — Her host tek bir PostgreSQL connection string'i, `ConnectionStrings:Default`'u okur. `Vault:Enabled=true` iken tüm host'lar **aynı** Dapr secret store'unu (`DAPR_SECRET_STORE_NAME`, varsayılan `vnext-secret`) yükler ve secret store ortam değişkenlerinden **sonra** eklenir; bu yüzden Helm'de host başına verilen bir `ConnectionStrings__Default` onu ezemez. Artık aynı secret'taki bir **rol anahtarı**, tek bir host'a ayrı bir kullanıcı ya da bağlantı ayarı verir ([#1358](https://github.com/burgan-tech/vnext/pull/1358)).
+
+| Host | Rol anahtarı | Rol anahtarı yoksa ya da boşsa |
+|---|---|---|
+| Inbox worker | `ConnectionStrings:Inbox` | `ConnectionStrings:Default` |
+| Outbox worker | `ConnectionStrings:Outbox` | `ConnectionStrings:Default` |
+| DbMigrator | `ConnectionStrings:Migrator` | `ConnectionStrings:Default` |
+| Orchestration | — (her zaman `Default`) | — |
+
+- Boş olmayan bir rol anahtarı, **yalnızca o process için** `ConnectionStrings:Default`'un yerine geçer. Process'teki her tüketici (DbContext'ler, Postgres lock provider'ı, attribute index, health check'ler) aynı string'i alır; bir unit of work asla iki connection string'e yayılmaz.
+- Rol anahtarı yoksa davranış değişmez. `ConnectionStrings:Domains:<domain>` girdileri rollerden etkilenmez.
+- Seçilen string'de `Application Name` yoksa yukarıdaki kurala göre yine eklenir; rol string'inde yazılmış bir ad kazanır.
+- Anahtar herhangi bir konfigürasyon kaynağından gelebilir: Vault secret'ı (anahtar `ConnectionStrings:Inbox`), appsettings ya da ortam değişkeni (`ConnectionStrings__Inbox`); her zamanki gibi en son kaynak kazanır. Chart değişikliği gerekmez.
+
+```json
+{
+  "ConnectionStrings:Default": "Host=pgbouncer;Database=vNext;Username=vnext_app;Password=...",
+  "ConnectionStrings:Outbox":  "Host=pgbouncer;Database=vNext;Username=vnext_outbox;Password=...;Maximum Pool Size=200",
+  "ConnectionStrings:Migrator": "Host=postgres;Database=vNext;Username=vnext_ddl;Password=..."
+}
+```
+
+Bu örnekte Outbox worker `vnext_outbox`, DbMigrator `vnext_ddl`, Inbox worker ve Orchestration `vnext_app` kullanır.
+
+- **Ayrı kullanıcı PgBouncer pool'larını ayırır.** PgBouncer (database, user) başına pool tutar; yüksek hacimli bir worker'a ayrı kullanıcı vermek diğerlerinin sunucu bağlantılarını tüketmesini önler. Yalnızca `Maximum Pool Size`'ı değiştirmek bu izolasyonu sağlamaz.
+- **Host'un gerçekten dokunduğu yetkiyi verin.** Inbox handler'ları yalnızca `sys_queues`'a değil, her flow şemasındaki instance verisine yazar; Outbox worker `sys_queues`'u okur ve günceller. Flow şemaları DbMigrator tarafından sonradan oluşturulduğundan, migrator kullanıcısı için `ALTER DEFAULT PRIVILEGES` ile yetki verin; aksi halde ilk yeni flow yetki hatasıyla düşer.
+- **Secret izolasyonu yoktur.** Her host secret'ın tamamını yükler; Outbox parolası Orchestration process'inde de (kullanılmadan) bulunur. Bir kimlik bilgisinin diğer pod'lara görünmemesi gerekiyorsa o host'a ayrı bir secret yolu ve Dapr component'i verip `DAPR_SECRET_STORE_NAME`'i ona yöneltin.

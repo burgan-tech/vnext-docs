@@ -72,9 +72,13 @@ Which sub-features each workflow type **typically uses**:
 
 The workflow's **`schema`** field defines the main structure of **instance data**. Enables advanced filtering and **consistency checks** at every change point of instance data. See [Schema component](/docs/components/schema).
 
+<sup>New</sup> v0.0.107 ([#1327](https://github.com/burgan-tech/vnext/pull/1327)) A start or transition request is validated against two schemas before it is admitted: the transition's own schema, then (after the state-machine policy check) the master schema, applied to the instance data as it would look after the body is merged in. **A transition schema wider than the master schema** is now refused at the request with `400` `App:900002` (same shape as a transition-schema refusal; an async request refused this way is never queued) — before, it was answered `200` / `202` and discovered later as a **faulted instance** or a failed job. Write transition schemas that agree with the master schema. Not previewed, so validated only at the data append: transitions with a `mapping`, keys forwarded to an active SubFlow, automatic / scheduled / event hops, schemas with `x-encryption` paths and bodies carrying a file node. Kill switch: `WorkflowExecution:InstanceDataWrite:IntakeMasterSchemaPreview` (default `true`).
+
 ### Update Data
 
 A specially defined transition. Used to update instance data without locking the instance — and to advance the instance under parallel load. `target` must always be `$self`. See [Transition Execution Model](#transition-execution-model-lock-and-busy-check) below for its execution semantics.
+
+<sup>New</sup> v0.0.107 The sync answer of a failed `updateData` says `"status": "F"` (before, it said `A` while the instance was Faulted). A Faulted instance does not accept `updateData` (`400` `Instance:100018`); an `updateData` whose mapping, master-schema check or key check (`Instance:100019`) failed can be re-run with `retry` — see [Instance Incidents](/docs/concepts/incidents).
 
 ### Start without an Initial state (`$start`)
 
@@ -184,6 +188,20 @@ Since v0.0.99 `executionType` (`"S"` sync / `"A"` async) may be set on the flow 
 ### Cancel
 
 A specially defined transition. When a flow receives a cancel request, it broadcasts **cancel** to its sub flows if any. Sub flows that lack a cancel definition are bypassed.
+
+**Closing a Faulted instance.** <sup>New</sup> v0.0.107 ([#1343](https://github.com/burgan-tech/vnext/pull/1343)) The reserved `cancel` (`PATCH …/instances/{instance}/transitions/{cancel key}`) is **accepted on a Faulted instance** — before, it answered `400` `Instance:100018`. It resolves the instance's incidents (they stay listed as resolved), closes the failed hop's record, cancels the instance (`C`) and cancels its Faulted SubFlow children. On a Faulted instance it **always runs inline**: `200` with the final status, even with `sync=false`.
+
+```http
+PATCH /api/v1/{domain}/workflows/{workflow}/instances/{instance}/transitions/cancel?sync=false
+{ "attributes": {} }
+
+200 { "id": "…", "status": "C" }
+```
+
+- It is the **only** transition a Faulted instance accepts: `exit`, `updateData`, normal and shared transitions still answer `400` `Instance:100018`.
+- A cancel whose `availableIn` excludes the current state is still refused (`Transition:100024`).
+- The sync answer of a failed `cancel` says `"status": "F"` (before, it said `A` while the instance was Faulted).
+- To retry a Faulted instance instead, see [Instance Incidents](/docs/concepts/incidents).
 
 ### Exit
 
@@ -464,6 +482,7 @@ The old accept-time chain reserve (the `ChainReserved` claim, the `…/busy` and
 
 - **Resolved version** <sup>New</sup> v0.0.102: the parent writes the child's **resolved** version (the `flowVersion` of the child's start response) to the correlation — not the authored reference in `process.version` (`1.0`, `latest`). Later parent reads (forward, descent, human task, retry) never re-resolve the floating reference; a running child stays on its version even if the child flow's default version moves. An older remote runtime that returns no `flowVersion` keeps the authored reference. See [Flow Default Version](/docs/concepts/flow-default-version).
 - **Carried headers** <sup>New</sup> v0.0.102: the headers of the request that settled the child (finish/exit, cancel, or a fault on a request) travel to the parent. The parent's output mapping sees them as `context.Headers`, and by default the parent's resumed hop runs with them (auto conditions, onEntry tasks, the next subflow's input mapping). A child finished by a timer or timeout carries nothing. For the contents, the excluded headers and the opt-out see [Interfaces](/docs/components/interfaces).
+- **Credential sent to the child** <sup>New</sup> v0.0.107 (**breaking**): a same-domain SubFlow child now also carries the caller's `sub`, `act_sub`, `position`, `client_id`, `role` headers — every key the input mapping's `Headers` does not set is filled from the caller, a key set blank is not sent at all; the child row is stamped `CreatedBy` = `act_sub`, `CreatedByBehalfOf` = `sub`. `Headers` must be a string/object dictionary, an `ExpandoObject` or a JSON object; any other shape fails the start. Rule and behavior changes: [Authorization → Caller credential on instance calls](/docs/concepts/authorization#caller-credential-on-instance-calls).
 
 ### Sync SubProcess task output: child state
 

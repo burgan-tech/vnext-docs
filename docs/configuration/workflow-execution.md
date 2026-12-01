@@ -6,7 +6,7 @@ description: Transition job timeout, fan-out eşzamanlılığı ve InstanceData 
 
 # Workflow Execution Yapılandırması
 
-Orchestration host'unun transition job'larını, fan-out eşzamanlılığını ve InstanceData yazım yolunu kontrol eden ayarlar `WorkflowExecution` ve `Workflow:FanOut` bölümlerinde toplanır; SubFlow'dan parent'a taşınan başlıklar `Workflow:SubFlow:CarriedHeaders` bölümündedir.
+Orchestration host'unun transition job'larını, fan-out eşzamanlılığını ve InstanceData yazım yolunu kontrol eden ayarlar `WorkflowExecution` ve `Workflow:FanOut` bölümlerinde toplanır; SubFlow'dan parent'a taşınan başlıklar `Workflow:SubFlow:CarriedHeaders`, transition kaydından ve script context'lerinden gizlenen header'lar `Workflow:HeaderExposure` bölümündedir.
 
 ## Fan-Out Eşzamanlılığı
 
@@ -38,7 +38,8 @@ Orchestration host'unun transition job'larını, fan-out eşzamanlılığını v
     },
     "InstanceDataWrite": {
       "PreserveNumericPrecision": false,
-      "LegacyAppendPipeline": false
+      "LegacyAppendPipeline": false,
+      "IntakeMasterSchemaPreview": true
     },
     "Bookkeeping": {
       "AsynchronousCommit": false
@@ -62,6 +63,7 @@ Orchestration host'unun transition job'larını, fan-out eşzamanlılığını v
 | `Bookkeeping.AsynchronousCommit` <sup>New</sup> v0.0.102 | boolean | `false` | Aşağıdaki "Bookkeeping:AsynchronousCommit" bölümüne bakın |
 | `SubItemTerminalLockRetry.MaxAttempts` / `.BaseDelayMilliseconds` | integer | `10` / `20` | <sup>New</sup> v0.0.102 varsayılanı (önceden 4 × 120 ms). SubFlow tamamlanma, hata ve iptal servislerinin sub-item terminal lock'unu beklerken kullandığı sınırlı yeniden deneme. Aşağıdaki "SubItemTerminalLockRetry" bölümüne bakın |
 | `InstanceDataWrite.LegacyAppendPipeline` | boolean | `false` | Kill-switch: `true` ⇒ append eski çok geçişli yol'u (`JsonData.Merge` → `NormalizedJson` → `ComputeDataHash`) kullanır. Varsayılan (tek geçişli `JsonCanonicalizer`) ile byte-parity kanıtlanmıştır; yalnızca üretimde sorun çıkarsa rollback güvenlik ağı olarak `true` yapılır |
+| `InstanceDataWrite.IntakeMasterSchemaPreview` | boolean | `true` | <sup>New</sup> v0.0.107 — Aşağıdaki "IntakeMasterSchemaPreview" bölümüne bakın |
 
 `TransitionPerJob` alanı yapılandırmada bulunur ancak **inert**'tir — yalnızca geriye dönük uyumluluk için bind edilir, execution davranışını etkilemez.
 
@@ -101,6 +103,14 @@ Varsayılan `false`, append sırasındaki sayısal biçimlendirmede üç bilinen
 :::info[Bilinen sorun]
 Bu davranış `instance-data-numeric-precision-loss` bilinen sorunu (`known-issues`) olarak kayıtlıdır.
 :::
+
+### IntakeMasterSchemaPreview
+
+<sup>New</sup> v0.0.107 — `WorkflowExecution:InstanceDataWrite:IntakeMasterSchemaPreview` (varsayılan `true`). Açıkken manuel bir start ya da transition isteğinin gövdesi, admission'dan **önce** bellekte en son instance verisinin üzerine merge edilir ve sonuç flow'un master şemasına karşı doğrulanır. Master şemanın reddedeceği bir gövde (ör. `additionalProperties: false` olan kapalı bir şemanın izin vermediği alan) hemen `400` `App:900002` alır — transition şeması reddiyle aynı yanıt biçimi, `validationErrors[].members` ile; instance Busy yapılmaz, job kuyruğa alınmaz, hiçbir şey yazılmaz. Önceden böyle bir istek kabul ediliyor (`200` / `202`), yazım pipeline içinde başarısız olup instance'ı Faulted'a düşürüyordu.
+
+Önizlenmeyen, yani yalnızca veri append'inde doğrulanmaya devam eden durumlar: `mapping`'i olan transition'lar, aktif bir SubFlow'a iletilen istekler, otomatik / zamanlanmış / event hop'ları, master şeması olmayan flow'lar, `x-encryption` yolu içeren master şemalar ve `x-storage` dosya düğümü taşıyan gövdeler. Append her veri sürümünü yine doğrular.
+
+`false`: eski davranış — master şema yalnızca veri append'inde kontrol edilir. Ortam değişkeni biçimi: `WorkflowExecution__InstanceDataWrite__IntakeMasterSchemaPreview=false`.
 
 ## SubFlow taşınan başlıklar
 
@@ -142,6 +152,40 @@ Ortam değişkeni biçimi: `Workflow__SubFlow__CarriedHeaders__ApplyToResume=fal
 :::warning[Davranış değişikliği]
 Varsayılanlarla, önceden boş `context.Headers` gören bir parent output mapping'i artık child'ın başlıklarını görür ve parent'ın devam eden hop'u (koşullar, çağıran kimlik bilgisini ileten task'lar — `sub`, `act_sub`, `role`, `position`, `client_id` — ve sonraki subflow'un input mapping'i) başlıksız değil, child'ı sonlandıranın başlıklarıyla çalışır. Eski resume davranışı için `ApplyToResume=false` ayarlayın.
 :::
+
+## Header görünürlüğü (HeaderExposure:Deny)
+
+<sup>New</sup> v0.0.107 — Bir transition isteği, client'ın ve runtime'ın önündeki ağın eklediği her header'ı taşır: kimlik bilgileri (`Authorization`, `Cookie`, API key'ler), kimlik (`sub`, `act_sub`, `user_reference`) ve gateway/proxy'lerin damgaladığı her şey. Runtime bu kümeyi olduğu gibi transition kaydına ve her script/mapping context'ine kopyalıyordu. `Workflow:HeaderExposure:Deny`, bir domain'in bu yüzeylerden uzak tuttuğu header adlarını listeler ([#1333](https://github.com/burgan-tech/vnext/pull/1333)).
+
+```json
+{
+  "Workflow": {
+    "HeaderExposure": {
+      "Deny": [ "authorization", "cookie", "x-api-key" ]
+    }
+  }
+}
+```
+
+| Anahtar | Tip | Varsayılan | Açıklama |
+|---------|-----|------------|----------|
+| `Deny` | string[] | `[]` | Gizlenecek header adları. Yalnızca **deny** listesidir (allow listesi yok). Adlar **tam ve büyük/küçük harf duyarsız** eşleşir; önek ya da wildcard yoktur, boş girdiler yok sayılır |
+
+- **Boş liste hiçbir şeyi değiştirmez.** Varsayılan boştur ve runtime önerilen bir varsayılan liste getirmez; hangi header'ın hassas olduğu domain'in kararıdır. Yukarıdaki örnek yalnızca biçimi gösterir.
+- **Listedeki bir header'ın çıkarıldığı yüzeyler:**
+  - **Transition kaydı** — `InstanceTransitions.Header`'a hiç yazılmaz.
+  - **Transition history yanıtı** (`GET …/instances/{instance}/transitions`) — her satırın `header`'ından çıkarılır; liste yapılandırılmadan **önce** kaydedilmiş satırlar dahil (saklanan satırlar yeniden yazılmaz, okumada filtrelenir).
+  - **Tüm script ve mapping'lerde `context.Headers`** — task ve transition mapping'leri, condition ve rule'lar, schedule ve resource-lock script'leri, SubFlow input/output mapping'leri, function, extension, view ve event mapping'leri. Dynamic Expresso'daki `headers` değişkeni aynı sözlüğün görünümü olduğundan o da listeyi izler; `context.CurrentTransition.Header` da kayıttan geldiği için header'ı taşımaz.
+  - **SubFlow taşınan başlıklar** — settle eden child'dan parent'a taşınmaz (yukarıdaki `CarriedHeaders` tabanına ek olarak).
+- **Runtime'ın kendi okumaları etkilenmez.** Çağıran rol çözümü, `ICurrentUser`, `$.context.Headers.*` üzerindeki dinamik grant'ler, row security parametreleri, SubFlow start'ında ve trigger / Get* task'larında iletilen çağıran kimlik bilgisi (`sub`, `act_sub`, `position`, `client_id`, `role`), parent/root instance id'leri ve trace/korelasyon header'ları isteği **geldiği gibi** okur; liste yetkilendirmeyi ya da kimliği bozamaz.
+
+:::warning[Mapping o header'ı artık göremez]
+Listedeki bir header'ı okuyan mapping (ör. `Authorization`'ı downstream bir API'ye ileten bir task mapping'i) onu artık görmez. Bir header'ı listeye eklemeden önce hiçbir mapping'in onu okumadığını doğrulayın — eklemek, domain'in o iletimi durdurma kararıdır.
+:::
+
+Gövde alanları header değildir: client'ın **gövdeye** koyduğu actor/audit alanları master şemayla (`x-roles`, `x-masking`, `x-encryption`) ve yalnızca master şemanın tanımladığı alanlar için korunur. History satırlarındaki `createdBy` / `createdByBehalfOf` runtime denetim kolonlarıdır ve kaydedildiği gibi döner.
+
+Ortam değişkeni biçimi: `Workflow__HeaderExposure__Deny__0=authorization`.
 
 ## İlgili
 

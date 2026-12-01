@@ -61,6 +61,7 @@ The following fields are defined in the config section of HTTP Task. The task de
 | `method` | string | "GET" | HTTP method (GET, POST, PUT, DELETE, etc.) |
 | `headers` | object | null | HTTP headers |
 | `body` | object | null | Request body (except GET) |
+| `rawBody` | string | null | Body text sent **verbatim** as UTF-8, without JSON re-serialization; takes precedence over `body`. An empty string counts as absent (falls back to `body`); `GET` sends no body. Accepted by validation since schema 0.0.62 (see "Body precedence" below) |
 | `contentType` | string | - | `Content-Type` header for the request body (e.g. `application/json`, `application/xml`, `text/plain`). Different content types are supported; when set, the body is preserved **byte-exact** — important for signed request bodies |
 | `timeoutSeconds` | number | 30 | Request timeout duration |
 | `validateSsl` | boolean | true | SSL certificate validation |
@@ -102,6 +103,9 @@ Some properties in the HttpTask class are defined as read-only. Special methods 
 - **Url**: Changed with `SetUrl(string url)` method
 - **Headers**: Changed with `SetHeaders(Dictionary<string, string?> headers)` method; use **AddHeader(string name, string value)** and **RemoveHeader(string name)** to add or remove individual headers
 - **Body**: Changed with `SetBody(dynamic body)` method
+- **RawBody**: Changed with `SetRawBody(string? raw)`; `null` falls back to `Body`
+- **ContentType**: Changed with `SetContentType(string? contentType)`; empty/`null` falls back to the `Content-Type` header or the default (`application/json`)
+- **Multipart**: Built with `AddMultipartFile(...)`, `AddMultipartField(...)` and cleared with `ClearMultipart()` (script only; see below)
 - **Method**: Direct assignment can be made
 - **TimeoutSeconds**: Read-only (also set in definition file)
 - **ValidateSSL**: Read-only (also set in definition file)
@@ -109,6 +113,43 @@ Some properties in the HttpTask class are defined as read-only. Special methods 
 :::info[Header forwarding — v0.0.99]
 - **`X-Request-Id`** is no longer reserved (**fill-if-absent**): a non-empty value from the mapping / `headers` is sent as is; otherwise vNext's own request id is forwarded. For APIs that need a unique UUID per call, set it in the mapping (`Guid.NewGuid()`).
 - **Credential headers** `sub`, `act_sub`, `position`, `client_id`, `role` are forwarded from the caller's request when the mapping leaves them absent or empty; a mapping value wins. Values over 1024 characters or with control characters, and roles resolved by morph-idm, are never forwarded.
+:::
+
+## Body precedence and multipart/form-data
+
+<sup>New</sup> v0.0.107 — An HTTP task (type `6` and the deprecated type `22`) can now send a `multipart/form-data` body ([#1355](https://github.com/burgan-tech/vnext/pull/1355)). `Body` / `RawBody` are strings sent as UTF-8, so a file's bytes cannot travel through them (every byte above `0x7F` would be re-encoded); a service that takes an upload (`curl -F "file=@scan.pdf"`) is reached with **multipart parts** that a mapping script adds in the task's `InputHandler`.
+
+The body is chosen in this order:
+
+1. **Multipart** — with at least one part the request is sent as `multipart/form-data` (the runtime picks the boundary). `Body`, `RawBody`, `contentType` and a `Content-Type` header are then **ignored**.
+2. **`rawBody`** — when not empty, sent verbatim as UTF-8.
+3. **`body`** — serialized as JSON.
+
+A `GET` sends no body in any case.
+
+| Method | Description |
+|---|---|
+| `AddMultipartFile(string name, byte[] content, string? fileName = null, string? contentType = null)` | Adds a file part; the bytes are sent **unchanged**. `fileName` defaults to `name`, `contentType` to `application/octet-stream`. An invalid media type throws `ArgumentException` in the script right away |
+| `AddMultipartField(string name, string? value)` | Adds a UTF-8 text part; `null` is sent as an empty value. Parts go out in the order they were added |
+| `ClearMultipart()` | Drops every part; the request falls back to `RawBody` / `Body` |
+
+```csharp
+public Task<ScriptResponse> InputHandler(WorkflowTask task, ScriptContext context)
+{
+    var http = (HttpTask)task;
+    string base64 = context.Instance.Data.document.content;   // base64 file content
+    http.AddMultipartFile("file", Convert.FromBase64String(base64), "scan.pdf", "application/pdf");
+    http.AddMultipartField("source", "factoring");            // optional text fields, in order
+    return Task.FromResult(new ScriptResponse());
+}
+```
+
+- **Parts exist only at run time.** A task definition cannot declare them; the component schema is unchanged. A script holding an `x-storage` handle reads the bytes with `GetFileAsync` first (see [File Fields](/docs/how-to/file-fields)).
+- **The bytes are not written to the task journal** (it records the task reference and the input handler's response). A script that also returns the bytes in its `ScriptResponse` stores them there.
+- **Size.** Nothing in the runtime caps what a script attaches; a call holds the bytes in memory, and every path that serializes the binding (the Remote envelope, the JSON local invokers) holds them again as base64 (×1.33). In practice the file came in through a request body, so Kestrel's 10 MiB request cap (≈ 7.5 MiB of file as base64) is met first; on the Remote path the envelope also passes the Dapr sidecar's `--max-body-size`.
+
+:::warning[Rollout order when http is routed Remote]
+HTTP tasks run Local (in Orchestration) by default and need nothing more. An environment that routes `http` Remote must upgrade **Execution before or together with Orchestration**: an older Execution host ignores the unknown `Multipart` member and sends the request with **no body**. See [Task Invocation](/docs/configuration/task-invocation).
 :::
 
 ## Mapping Examples

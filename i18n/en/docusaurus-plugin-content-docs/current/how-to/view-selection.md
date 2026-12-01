@@ -58,7 +58,7 @@ The `views` property accepts an array of view entries. Each entry can have an op
 |----------|------|----------|-------------|
 | `rule` | ScriptCode | No | C# script implementing IConditionMapping for conditional evaluation. If omitted, acts as fallback. |
 | `view` | Reference | Yes | Reference to the view component to load. |
-| `loadData` | boolean | No | Whether to load instance data with the view. Default: false. |
+| `loadData` | boolean | No | Whether to load instance data with the view. Default: false. <sup>New</sup> v0.0.107 On a **transition** view the state function (`transitions[].view.loadData`) reports the binding's value; undeclared counts as `true` for a transition form, and `false` opens the form empty. With several entries the state function does not evaluate the rules and reports the **first** entry's `loadData` — give every entry the same `loadData`. See [Built-in Functions](/docs/components/functions/built-in) → "A transition view's `loadData`". |
 | `extensions` | string[] | No | List of extensions to execute when this view is selected. |
 
 ### Rule (ScriptCode) Properties

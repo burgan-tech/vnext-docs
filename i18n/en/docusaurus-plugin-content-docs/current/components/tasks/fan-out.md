@@ -487,7 +487,7 @@ The codes below are a **public contract** — workflow authors branch on these s
 | `FanOut:BatchTimeout` | The item was cut short because the batch as a whole hit `batchTimeoutSeconds` |
 | `FanOut:ItemCancelled` | The item was cancelled by the join policy's early stop — `firstSuccess` already succeeded, or `all` already failed, and this item was still running |
 | `FanOut:ItemNotStarted` | The item was cancelled while still queueing for a concurrency slot, with no deadline or early stop to explain it |
-| `FanOut:ItemFailed` | Fallback — only when the inner task produced no error code: typically when **no error boundary** (task, state or global) applies to the inner task's failure (message and `data` are kept), or on an exception without a code. When the inner task did produce a code (handled with a blocking action such as `Abort` / `Rollback`, or — <sup>New</sup> v0.0.104 — with `Ignore` / `Log`), that code **passes through unchanged** |
+| `FanOut:ItemFailed` | Fallback — only when the inner task produced no error code, e.g. on an exception without a code. When the inner task did produce a code (handled with a blocking action such as `Abort` / `Rollback`, or — <sup>New</sup> v0.0.104 — with `Ignore` / `Log`), that code **passes through unchanged**. <sup>New</sup> v0.0.107 When **no error boundary** (task, state or global) applies to the inner task's failure, the item now also carries the inner task's own error code and response data, not `FanOut:ItemFailed` ([#1312](https://github.com/burgan-tech/vnext/pull/1312)) |
 
 ### Error code of an ignored item
 
@@ -500,7 +500,7 @@ The codes below are a **public contract** — workflow authors branch on these s
 | `ErrorMessage` | The inner task's own message |
 | `Data` | The inner task's response body (if it returned one) |
 
-Up to v0.0.103 such an item always arrived as `FanOut:ItemFailed` with the generic `FanOut item <key> failed.` message and `Data = null`, so `OutputHandler` could not tell an expected rejection (`409`, `404`) from other ignored errors. Errors handled with a blocking action such as `Abort` / `Rollback`, and the no-boundary path, are **unchanged**; no field was added to `FanOutItemResult`.
+Up to v0.0.103 such an item always arrived as `FanOut:ItemFailed` with the generic `FanOut item <key> failed.` message and `Data = null`, so `OutputHandler` could not tell an expected rejection (`409`, `404`) from other ignored errors. Errors handled with a blocking action such as `Abort` / `Rollback`, and the no-boundary path, were **unchanged** in v0.0.104 (the no-boundary path changed in v0.0.107 — see the table above); no field was added to `FanOutItemResult`.
 
 ```json
 "errorBoundary": { "onError": [ { "action": 3, "errorCodes": ["400", "404", "409"], "priority": 1 } ] }

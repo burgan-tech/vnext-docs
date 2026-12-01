@@ -487,7 +487,7 @@ Aşağıdaki kodlar **public bir kontrattır** — iş akışı yazarları bu st
 | `FanOut:BatchTimeout` | Eleman, batch bütünüyle `batchTimeoutSeconds`'a takıldığı için kesildi |
 | `FanOut:ItemCancelled` | Eleman join policy'nin early-stop'u ile iptal edildi — `firstSuccess` zaten başarılı oldu ya da `all` zaten başarısız oldu ve bu eleman hâlâ çalışıyordu |
 | `FanOut:ItemNotStarted` | Eleman hâlâ eşzamanlılık slotu için kuyrukta beklerken iptal edildi; açıklayacak bir süre sınırı veya early-stop yok |
-| `FanOut:ItemFailed` | Fallback — yalnızca iç task bir hata kodu üretmediğinde: tipik olarak iç task'ın başarısızlığına **hiç error boundary** (task, state veya global) uygulanmadığında (mesaj ve `data` korunur) ya da kodsuz bir exception'da. İç task bir kod ürettiyse (`Abort`/`Rollback` gibi bloklayan bir aksiyonla ya da <sup>New</sup> v0.0.104 itibarıyla `Ignore`/`Log` ile ele alınmış olsun) o kod **değiştirilmeden** geçer |
+| `FanOut:ItemFailed` | Fallback — yalnızca iç task bir hata kodu üretmediğinde, ör. kodsuz bir exception'da. İç task bir kod ürettiyse (`Abort`/`Rollback` gibi bloklayan bir aksiyonla ya da <sup>New</sup> v0.0.104 itibarıyla `Ignore`/`Log` ile ele alınmış olsun) o kod **değiştirilmeden** geçer. <sup>New</sup> v0.0.107 İç task'ın başarısızlığına **hiç error boundary** (task, state veya global) uygulanmıyorsa eleman da artık iç task'ın kendi hata kodunu ve yanıt verisini taşır, `FanOut:ItemFailed` değil ([#1312](https://github.com/burgan-tech/vnext/pull/1312)) |
 
 #### Yok sayılan elemanın hata kodu
 
@@ -500,7 +500,7 @@ Aşağıdaki kodlar **public bir kontrattır** — iş akışı yazarları bu st
 | `ErrorMessage` | İç task'ın kendi mesajı |
 | `Data` | İç task'ın yanıt gövdesi (döndürdüyse) |
 
-v0.0.103'e kadar böyle bir eleman her zaman `FanOut:ItemFailed`, genel `FanOut item <key> failed.` mesajı ve `Data = null` ile gelirdi; `OutputHandler` beklenen bir reddi (`409`, `404`) diğer yok sayılan hatalardan ayıramazdı. `Abort` / `Rollback` gibi bloklayan aksiyonla ele alınan hatalar ve hiç boundary olmayan yol **değişmedi**; `FanOutItemResult` kaydına yeni alan eklenmedi.
+v0.0.103'e kadar böyle bir eleman her zaman `FanOut:ItemFailed`, genel `FanOut item <key> failed.` mesajı ve `Data = null` ile gelirdi; `OutputHandler` beklenen bir reddi (`409`, `404`) diğer yok sayılan hatalardan ayıramazdı. `Abort` / `Rollback` gibi bloklayan aksiyonla ele alınan hatalar ve hiç boundary olmayan yol v0.0.104'te **değişmedi** (boundary'siz yol v0.0.107'de değişti — yukarıdaki tabloya bakın); `FanOutItemResult` kaydına yeni alan eklenmedi.
 
 ```json
 "errorBoundary": { "onError": [ { "action": 3, "errorCodes": ["400", "404", "409"], "priority": 1 } ] }
