@@ -8,6 +8,14 @@ description: Component, State Function ve Instance Function cache yapılandırma
 
 vNext üç bağımsız cache katmanı çalıştırır: **ComponentCache** (workflow/task/schema/function/view/extension/mapping tanımları), **InstanceFunctionCache** (data/view/schema gibi built-in function yanıtları) ve **StateFunctionCache** (state fonksiyonu long-poll yanıtları). Üçü de Orchestration host'ta yapılandırılır.
 
+:::info[Depo: native Redis — v0.0.108]
+<sup>New</sup> v0.0.108 Bu sayfadaki üç cache (ve generation damgaları) varsayılan olarak Dapr state bileşeni yerine doğrudan Redis'te tutulur (`DistributedCache:Provider=redis`). Orchestration host'u bir `Redis:*` endpoint'i ister. Domain'e açık cache'ler (State Store task, CacheAside task, function `cache` bloğu) Dapr'da kalır. Bkz. [Native Redis](./native-redis).
+:::
+
+:::info[Depo: native Redis — v0.0.108]
+<sup>New</sup> v0.0.108 Bu sayfadaki üç cache (ve generation damgaları) varsayılan olarak Dapr state bileşeni yerine doğrudan Redis'te tutulur (`DistributedCache:Provider=redis`). Orchestration host'u bir `Redis:*` endpoint'i ister. Domain'e açık cache'ler (State Store task, CacheAside task, function `cache` bloğu) Dapr'da kalır. Bkz. [Native Redis](./native-redis).
+:::
+
 ## ComponentCache
 
 Tanım bileşenleri için iki katmanlı önbellek: paylaşımlı (L2, Redis) ve process-içi (L1) envelope cache. L1, aynı Redis anahtarlarını kullanır ve **generation token**'a göre otomatik geçersizleşir — publish, bileşenin token'ını bump eder ve bu, o bileşene ait tüm eski çözümlemeleri (L1 dahil) anında erişilemez kılar.

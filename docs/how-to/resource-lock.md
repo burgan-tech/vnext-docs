@@ -7,7 +7,7 @@ description: Transition sırasında paylaşılan bir kaynağı dağıtık kilitl
 
 # Kaynak Kilitleme (Resource Lock)
 
-Resource Lock, bir transition çalışırken paylaşılan bir kaynağı (koltuk, zaman-slotu, günlük limit, hesap vb.) **birden fazla instance'ın aynı anda değiştirmesini** engelleyen dağıtık kilit mekanizmasıdır. Kilit varsayılan olarak Aether SDK'nın Dapr distributed-lock building block'u (`lock.redis`) üzerinden yönetilir; v0.0.106 ile alternatif olarak bir **Postgres lease** sağlayıcısı da seçilebilir (bkz. [Kilit sağlayıcısı](#kilit-sağlayıcısı)). Kilit, transition tanımına bağlı olarak **opt-in** çalışır.
+Resource Lock, bir transition çalışırken paylaşılan bir kaynağı (koltuk, zaman-slotu, günlük limit, hesap vb.) **birden fazla instance'ın aynı anda değiştirmesini** engelleyen dağıtık kilit mekanizmasıdır. <sup>New</sup> v0.0.108 Kilit varsayılan olarak runtime'ın **native Redis** sağlayıcısında tutulur (önceden Aether SDK'nın Dapr distributed-lock building block'u, `lock.redis`). Dapr ve v0.0.106 ile gelen **Postgres lease** sağlayıcısı da seçilebilir (bkz. [Kilit sağlayıcısı](#kilit-sağlayıcısı)). Kilit, transition tanımına bağlı olarak **opt-in** çalışır.
 
 ## Genel Bakış
 
@@ -126,7 +126,8 @@ Otomatik terminal release sayesinde çoğu akışta explicit `Release` transitio
 
 Mevcut kilidin TTL'ini uzatmaya çalışır. Davranış [kilit sağlayıcısına](#kilit-sağlayıcısı) bağlıdır:
 
-- **`dapr` (varsayılan):** Dapr lock API'sinin native extend'i yoktur ve Redis bileşeni `SET NX` kullandığından, kilit hâlâ tutulurken (aynı sahip dahil) re-acquire reddedilir. Pratikte Extend, kilit **zaten TTL ile düşene kadar başarısız olur**; düştükten sonra "başarı" dönmesi aslında yeni bir yarış (race) alımıdır. Bu sağlayıcıda **Extend'e güvenme** — `ttlSeconds`'i korunan işlemin tamamını kapsayacak şekilde boyutlandır.
+- **`redis`** <sup>New</sup> v0.0.108 **(varsayılan):** Lease sahip korumalı bir Lua script'iyle atomik olarak yenilenir; Extend kilit tutulurken TTL'i gerçekten uzatır ve sahip kilidi yeniden alabilir.
+- **`dapr`:** Dapr lock API'sinin native extend'i yoktur ve Redis bileşeni `SET NX` kullandığından, kilit hâlâ tutulurken (aynı sahip dahil) re-acquire reddedilir. Pratikte Extend, kilit **zaten TTL ile düşene kadar başarısız olur**; düştükten sonra "başarı" dönmesi aslında yeni bir yarış (race) alımıdır. Bu sağlayıcıda **Extend'e güvenme** — `ttlSeconds`'i korunan işlemin tamamını kapsayacak şekilde boyutlandır.
 - **`postgres`** <sup>New</sup> v0.0.106**:** Lease aynı sahip için yenilenir — Extend, kilit tutulurken TTL'i gerçekten uzatır. Korunan bölüm tek bir TTL'den uzun sürebiliyorsa bu sağlayıcıyı seç.
 
 ## Otomatik kilit temizliği
@@ -210,21 +211,22 @@ Publish doğrulaması yanlış bağlantıları yakalar:
 
 ## Kilit sağlayıcısı
 
-<sup>New</sup> v0.0.106 Kilidin hangi depoda tutulacağı host yapılandırmasıyla seçilir:
+<sup>New</sup> v0.0.106 Kilidin hangi depoda tutulacağı host yapılandırmasıyla seçilir. <sup>New</sup> v0.0.108 `redis` eklendi ve varsayılan değişti:
 
 ```
-ResourceLock__Provider = dapr | postgres        (varsayılan: dapr)
+ResourceLock__Provider = redis | dapr | postgres   (boşsa: DistributedLock__Provider'ı izler → varsayılan redis)
 ```
 
 | Sağlayıcı | Depo | `Extend` | Gereksinim |
 |---|---|---|---|
-| `dapr` (varsayılan) | Dapr lock bileşeni (`DAPR_LOCK_STORE_NAME`) | Kilit tutulurken çalışmaz | Lock bileşeni (eskisi gibi) |
+| `redis` <sup>New</sup> v0.0.108 (varsayılan) | Native Redis (anahtar öneki `wfres:`) | Sahibin lease'ini yeniler | `Redis:*` endpoint'i; bkz. [Native Redis](/docs/configuration/native-redis) |
+| `dapr` | Dapr lock bileşeni (`DAPR_LOCK_STORE_NAME`) | Kilit tutulurken çalışmaz | Lock bileşeni |
 | `postgres` | `sys_queues."DistributedLocks"` (anahtar öneki `wfres:`) | Sahibin lease'ini yeniler | `ConnectionStrings:Default`; Dapr lock bileşeni gerekmez |
 
-- Varsayılan değişmedi: hiçbir şey ayarlamayan deployment Dapr ile çalışmaya devam eder.
-- Bilinmeyen bir değer (ör. `postgress`) **startup'ı durdurur**: `Unknown ResourceLock:Provider '…'. Supported values are 'dapr' (default) and 'postgres'.` Boş değer "ayarlanmamış" sayılır. `postgres` connection string olmadan da startup'ta hata verir.
-- Tablo runtime'ın mevcut migration'larıyla oluşur. Helm chart'ta henüz ayrı bir value yok; ortam değişkenini orchestrator'a ekle ve değer boşsa hiç render etme.
-- `DAPR_LOCK_STORE_NAME` yalnızca Dapr sağlayıcısı ve Aether'in kendi dağıtık kilidi için anlamlı kalır.
+- <sup>New</sup> v0.0.108 `ResourceLock__Provider` ayarlanmamışsa runtime'ın kendi kilitlerinin sağlayıcısını (`DistributedLock__Provider`, varsayılan `redis`) izler. v0.0.107'de hiçbir şey ayarlamayan bir deployment Dapr'daydı; v0.0.108'de Redis'e geçer. Dapr'da kalmak için `ResourceLock__Provider=dapr` (veya deprecated `DistributedLock__Provider=dapr`) verin. Bkz. [Breaking Changes: v0.0.108](/blog/breaking-changes/breaking-changes-v0-0-108).
+- Bilinmeyen bir değer (ör. `postgress`) **startup'ı durdurur**. Boş değer "ayarlanmamış" sayılır. `postgres` connection string olmadan, `redis` de Redis endpoint'i olmadan startup'ta hata verir.
+- Postgres tablosu runtime'ın mevcut migration'larıyla oluşur. Helm chart'ta `ResourceLock` için ayrı bir value yok; ortam değişkenini orchestrator'a ekle ve değer boşsa hiç render etme.
+- `DAPR_LOCK_STORE_NAME` yalnızca Dapr sağlayıcısı için anlamlı kalır.
 
 ## İzleme
 

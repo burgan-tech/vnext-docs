@@ -723,6 +723,8 @@ Aynı şey <sup>New</sup> v0.0.94 `filter.valueTooLong` için de geçerlidir: `G
 
 Master şemada **filtrelenemez** bir alan (`x-filterOperators` boş/yok) sorgulandığında veya alan için **izin verilmeyen bir operatör** kullanıldığında **`SchemaFilterValidationException`** fırlatılır. Aynı kural sıralama için `x-sortable` üzerinden geçerlidir. Bu, bir **master-schema policy** reddidir — yukarıdaki grammar hatalarından ayrıdır ve drift alarmı olarak loglanmaz. Bkz. [Şema-Tabanlı Filtrelenebilirlik ve Sıralama](#şema-tabanlı-filtrelenebilirlik-ve-sıralama).
 
+<sup>New</sup> v0.0.108 Bir dizinin `items`'ı içindeki `x-masking` / `x-encryption` yolunda ya da onun bir atasında (dizinin kendisi dahil; `includes` bir elemanın parçasıyla eşleşir) filtre, sıralama, `groupBy` veya aggregation, `EnforceMasterSchemaFiltering` ne derse desin bu kodla reddedilir. Sorguda eleman konumu alan adı olarak kullanılamaz (her segment bir harfle başlamalı). Bkz. [Yetkilendirme → Field protection inside array items](/docs/concepts/authorization#field-protection-inside-array-items).
+
 v0.0.100 öncesinde `x-filterOperators` içine sorgu token'ı (`ge`, `like` …) yazılmış bir şema publish ediliyor, ardından o alandaki her filtre bu hatayla reddediliyordu. <sup>New</sup> v0.0.100 ile bu durum sorgu anında değil **publish'te** yakalanır: `Field '<yol>': x-filterOperators value 'ge' is not a declaration name; declare 'gte'.` Tüm publish mesajları için bkz. [Şema beyanı ve sorgu token'ı](#şema-beyanı-ve-sorgu-tokenı).
 
 :::note

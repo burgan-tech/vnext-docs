@@ -130,6 +130,45 @@ A flow's **master schema** can apply **field-level visibility** by defining the 
 - For structure and examples, see [Schema → Field-Level Authorization: `x-roles`](/docs/components/schema#field-level-authorization-x-roles) and [Schema Definition → `x-roles`](/docs/how-to/view-consept/schema-tanimi).
 - The keyword is defined in `vnext-schema` [view-vocab.json](https://github.com/burgan-tech/vnext-schema/blob/master/vocabularies/view-vocab.json).
 
+### Field protection inside array items
+
+<sup>New</sup> v0.0.108 `x-roles`, `x-masking` and `x-encryption` declared on a property inside an array's `items` now protect that field in **every element**, at any depth (arrays of objects, arrays inside elements, arrays of arrays, a scalar `items` schema). Before, `x-roles` under `items` was published but **ignored** (every caller received the field), and `x-masking` / `x-encryption` there were refused at publish ([vnext #1377](https://github.com/burgan-tech/vnext/pull/1377)).
+
+```json
+"documents": {
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "title":   { "type": "string" },
+      "addedBy": { "type": "string", "x-roles": [ { "role": "auditor", "grant": "allow" } ] }
+    }
+  }
+}
+```
+
+A caller without the `auditor` role reads `documents: [ { "title": "…" }, … ]`.
+
+| Declaration | Rule key | Effect |
+|---|---|---|
+| `x-roles` on `documents.items.properties.addedBy` | `documents.addedBy` | Removed from every element the caller may not see |
+| `x-roles` on `documents.items.properties.pages.items.properties.reviewer` | `documents.pages.reviewer` | The same, one level deeper |
+| `x-roles` on `grid.items.items.properties.secret` (array of arrays) | `grid.secret` | The same |
+| `x-masking` on `phones.items` (`type: "string"`) | `phones` | Every element masked |
+| `x-encryption: encrypt` on `documents.items.properties.ssn` | `documents.ssn` | Every element sealed as its own token |
+| `x-encryption: hash` on `codes.items` (`type: "string"`) | `codes` | Every element stored as its digest |
+| `x-roles` on the array property `accounts` itself | `accounts` | The whole array hidden (unchanged) |
+
+- **A rule key never holds an element position.** It is the array path plus the field (`documents.addedBy`).
+- **Fields, not elements.** Grants are evaluated once per path, never per element: `x-roles` removes a **field** from every element and never drops elements. A `$.context` grant cannot vary by element. Selecting elements by content (a role-based menu, for example) is out of scope.
+- **Read surfaces:** instance GET, list, `functions/data`, sync response, Get* tasks and transition history. The data-function cache generation moved to `v4`.
+- **Write guard:** a merge replaces an array whole. When a caller reads an array's elements incompletely (a field hidden or masked) and writes that array in the body of a Manual transition without a data mapping, the request is refused before admission with **400 `Instance:100056`**; otherwise the hidden fields would be erased, or the masks stored, in every element. Give a client that must edit such an array a **transition with a mapping**: the mapping reads the stored data unfiltered (`context.Instance.Data`).
+- **Malformed grant:** an item-level `x-roles` that is not an array, or has an entry that does not parse, hides the field from every caller (fail closed). Publish also refuses a malformed grant inside `items`.
+- **Get\* task write-back:** a `GetInstance` / `GetInstances` / `GetInstanceData` result returns protected item fields pruned or masked; a mapping that writes that array back loses the field in every element. Edit arrays from `context.Instance.Data` in the mapping. The write guard covers client bodies only.
+- **Rollout:** publish schemas that rely on item-level protection only after every orchestration pod runs v0.0.108. Older pods ignore these rules and cannot open array tokens.
+
+For encryption, element tokens, the `DecryptAsync` path and query restrictions see [Schema Definition → `x-encryption`](/docs/how-to/view-consept/schema-tanimi). Canonical runtime definition: [field-masking.md § Inside array items](https://github.com/burgan-tech/vnext/blob/master/docs/domain/field-masking.md#inside-array-items).
+
 For master schema behavior and why `required` should not be used, see [Schema → Master Schema Behavior](/docs/components/schema#master-schema-behavior).
 
 ---
