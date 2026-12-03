@@ -9,14 +9,48 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  pull-requests: read
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
+  # Merge edilen PR'ın açıklamasında (veya başlığında) "[skip ci]" varsa
+  # deploy atlanır. Birden fazla PR'ı biriktirip toplu yayın yapmak için:
+  # ara PR'lara "[skip ci]" yaz, sonuncusunu normal merge et ya da
+  # Actions sekmesinden workflow'u elle (workflow_dispatch) çalıştır.
+  # Elle tetikleme her zaman deploy eder.
+  check-skip:
+    name: Check [skip ci] in PR description
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Look up merged PR
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "push" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          prs=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null) | {number, title, body: (.body // "")}]')
+          echo "Associated PRs: $(echo "$prs" | jq -c '[.[].number]')"
+          if echo "$prs" | jq -e 'any(.[]; (.title + "\n" + .body) | ascii_downcase | contains("[skip ci]"))' > /dev/null; then
+            echo "PR açıklamasında [skip ci] bulundu, deploy atlanıyor."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build Docusaurus
+    needs: check-skip
+    if: needs.check-skip.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
