@@ -94,6 +94,16 @@ When writing AI-facing rules:
 - If you added a new section, `context7.json` covers it.
 - For component reference pages, all four template sections are present.
 
+## Releases and `[skip ci]`
+
+Every merge to `main` deploys the site via `.github/workflows/deploy.yml`. To batch several PRs into one release, the workflow skips build and deploy when the **merged PR's description or title** contains `[skip ci]` (case-insensitive). `workflow_dispatch` always deploys.
+
+- **Never write `[skip ci]` in a commit message** — GitHub then skips *every* workflow for that push, including the PR Build Check. In commit messages and PR text that only *talk about* the marker, paraphrase it (e.g. "skip-ci marker").
+- Put `[skip ci]` in a PR description **only when the user asks** for that PR to be held back for a batched release.
+- To release a batch: merge the last PR without the marker, or run *Deploy to GitHub Pages* manually from the Actions tab.
+
+Details: the "Yayın (Deploy)" section of [`README.md`](README.md).
+
 ## Related repos
 
 - **[`burgan-tech/vnext-example`](https://github.com/burgan-tech/vnext-example)** — Reference implementation of the `core` domain. Use it for canonical JSON shapes, working `.csx` mappings, and `.http` test files. The component reference pages in this docs portal should cite specific files from that repo when illustrating real usage.
