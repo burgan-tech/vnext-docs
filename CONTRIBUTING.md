@@ -58,3 +58,11 @@ npm run serve                  # Serve production build locally
 3. PR aç. CI build'i otomatik çalışır.
 4. CI yeşil olduktan sonra review iste.
 5. Merge sonrası `main` → GitHub Pages otomatik deploy olur.
+
+### Toplu yayın (`[skip ci]`)
+
+Birkaç PR'ı biriktirip tek seferde yayınlamak istiyorsanız, ara PR'ların **açıklamasına** (veya başlığına) `[skip ci]` ekleyin; bu PR'lar merge edildiğinde deploy atlanır. Yayın için son PR'ı etiketsiz merge edin ya da Actions → **Deploy to GitHub Pages** → **Run workflow** ile elle tetikleyin.
+
+> `[skip ci]` ifadesini **commit mesajına yazmayın**: GitHub bu durumda PR Build Check dahil tüm iş akışlarını atlar.
+
+Ayrıntılar: [README.md → Yayın (Deploy)](README.md#yayın-deploy).
