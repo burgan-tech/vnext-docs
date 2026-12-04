@@ -38,6 +38,8 @@ v1.0.1 → { customer: { id: "1", name: "Alice" } }   ← Latest, full state
 v1.0.2 → { customer: { id: "1", name: "Alice", age: 30 } }   ← Latest now
 ```
 
+Merge bir key'i silemez, mevcut bir değerin üzerine `null` saklayamaz ya da listenin tek bir elemanını değiştiremez. <sup>New</sup> v0.0.109 `inputFormat: json-patch` tanımlanmış bir `updateData` bunları yapabilir: bkz. [JSON Patch Girdisi](./json-patch-input).
+
 ## Filtreleme ve Sorgulama
 
 Instance data üzerinde **gelişmiş filtreleme** yapılabilir:

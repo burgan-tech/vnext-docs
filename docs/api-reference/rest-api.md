@@ -368,6 +368,8 @@ Bir instance üzerinde transition tetikler.
 
 Gövde serbest (free-form) JSON da olabilir — bkz. yukarıdaki *Serbest payload* notu (`x-vnext-payload-mode` header'ı burada da geçerlidir). **Form-urlencoded** gövde de kabul edilir — bkz. yukarıdaki *Form-urlencoded gövde desteği* notu.
 
+<sup>New</sup> v0.0.109 **JSON Patch gövdesi.** `inputFormat: { "type": "json-patch" }` tanımlanmış bir `updateData` için gövde, `TransitionDataInput` zarfı değil, üst seviye bir RFC 6902 dizisidir (`[ { "op": "replace", "path": "/a", "value": 1 } ]`); `Content-Type: application/json-patch+json` kabul edilir, zorunlu değildir. Hata kodları `Instance:100059`–`Instance:100066` (`409` uymayan operasyon, `415` merge transition'ına JSON Patch media type) — bkz. [JSON Patch Girdisi](/docs/concepts/json-patch-input).
+
 **Responses:**
 - `200 OK` → `TransitionOutput` — etkin mod senkron (`sync=true` veya `executionType: "S"`); <sup>New</sup> v0.0.104 `currentState` / `effectiveState` taşır
 - `202 Accepted` → etkin mod asenkron (`sync=false` varsayılan veya `executionType: "A"`): iş, durable arkaplan işlemesi için kuyruğa alındı

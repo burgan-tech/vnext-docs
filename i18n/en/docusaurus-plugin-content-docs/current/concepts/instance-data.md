@@ -38,6 +38,8 @@ v1.0.1 → { customer: { id: "1", name: "Alice" } }   ← Latest, full state
 v1.0.2 → { customer: { id: "1", name: "Alice", age: 30 } }   ← Latest now
 ```
 
+A merge cannot remove a key, store a `null` over an existing value, or change one element of a list. <sup>New</sup> v0.0.109 An `updateData` declared `inputFormat: json-patch` can: see [JSON Patch Input](./json-patch-input).
+
 ## Filtering and Querying
 
 Instance data supports **advanced filtering**:
