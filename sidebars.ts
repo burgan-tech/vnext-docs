@@ -103,6 +103,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'concepts/user-integration',
         'concepts/instance-data',
+        'concepts/json-patch-input',
         'concepts/authorization',
         'concepts/row-security',
         'concepts/transition-pipeline',

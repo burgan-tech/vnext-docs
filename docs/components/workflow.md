@@ -1060,6 +1060,8 @@ Davranış, instance'ın durumuna göre ikiye ayrılır:
 
 Otomatik transition'lar **her** `updateData` sonrasında değerlendirilir; böylece "veri biriktir, eşik sağlanınca ilerle" (fan-in) desenleri updateData fırtınası altında güvenle çalışır.
 
+<sup>New</sup> v0.0.109 **JSON Patch girdisi.** `updateData`, `"inputFormat": { "type": "json-patch", "scope"?: "/documents" }` tanımlayabilir. Bu durumda merge gövdesi yerine üst seviye dizi gövdesi olarak bir RFC 6902 dokümanı (`add`, `remove`, `replace`) alır — bir key'i silmenin, `null` saklamanın ya da listenin tek bir elemanını değiştirmenin yolu budur. `json-patch` bir `updateData`'nın `mapping`'i ya da `output` bloğu olamaz. Ayrıntılar, alan güvenliği kuralları ve hata kodları: [JSON Patch Girdisi](/docs/concepts/json-patch-input).
+
 :::info[$self ile updateData karıştırılmamalı <sup>New</sup> v0.0.80 (breaking)]
 `updateData`'nın hedefi her zaman `$self`'tir, ama `$self` **yalnızca `updateData` için** state lifecycle'ını atlar (OnEntry/OnExit çalışmaz, scheduled job'lar yeniden armlanmaz). `target: $self` yazan **başka herhangi bir transition** — tipik olarak bir **shared transition** — trigger'ının temel profilini korur ve state'in **tam** lifecycle'ını çalıştırır: OnExit/OnEntry ateşlenir, state'in timer'ları iptal edilip yeniden armlanır. Önceden `$self` hedefli her transition lifecycle'ı atlıyordu; domain tanımlarında `"target": "$self"` için grep yapıp bu davranışa dayanan mantığı `onExecutionTasks`'e taşımak gerekebilir. Ayrıntı: [Transition Pipeline → `+Self` Bileşimi](../concepts/transition-pipeline).
 :::

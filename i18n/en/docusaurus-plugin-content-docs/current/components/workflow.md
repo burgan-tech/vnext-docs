@@ -452,6 +452,8 @@ Its behavior splits on the instance's situation:
 
 Autos are evaluated after **every** `updateData`, so "accumulate data, advance when the threshold is met" (fan-in) patterns work safely under an updateData storm.
 
+<sup>New</sup> v0.0.109 **JSON Patch input.** `updateData` may declare `"inputFormat": { "type": "json-patch", "scope"?: "/documents" }`. It then takes an RFC 6902 document (`add`, `remove`, `replace`) as the top-level array body instead of a merge body — the way to remove a key, store a `null` or change one list element. A `json-patch` `updateData` cannot have a `mapping` or an `output` block. Details, field-security rules and error codes: [JSON Patch Input](/docs/concepts/json-patch-input).
+
 :::tip[Flow design notes]
 - In scenarios that keep pushing data while the instance is active (telemetry, parallel service results, background tasks), give the client **`updateData`**, not `stateTransition`.
 - Under parallel `updateData`, mappings should return **delta-only** output: a full echo can overwrite concurrent writers' fresher values with stale copies.
